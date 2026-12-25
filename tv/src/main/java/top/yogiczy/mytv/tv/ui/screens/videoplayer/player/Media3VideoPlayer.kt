@@ -15,8 +15,10 @@ import androidx.media3.common.util.Util
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.DecoderReuseEvaluation
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.LoadControl
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.rtsp.RtspMediaSource
@@ -43,12 +45,14 @@ class Media3VideoPlayer(
     private var textureView: TextureView? = null
 
     private val dataSourceFactory by lazy {
+        val configuredTimeoutMs = Configs.videoPlayerLoadTimeout.toInt().coerceAtLeast(3_000)
         DefaultDataSource.Factory(
             context,
             DefaultHttpDataSource.Factory().apply {
                 setUserAgent(Configs.videoPlayerUserAgent)
-                setConnectTimeoutMs(Configs.videoPlayerLoadTimeout.toInt())
-                setReadTimeoutMs(Configs.videoPlayerLoadTimeout.toInt())
+                // 建连超时上限 8s，避免死链阻塞过久影响切台/换源体验
+                setConnectTimeoutMs(configuredTimeoutMs.coerceAtMost(8_000))
+                setReadTimeoutMs(configuredTimeoutMs)
                 setKeepPostFor302Redirects(true)
                 setAllowCrossProtocolRedirects(true)
             },
@@ -57,9 +61,11 @@ class Media3VideoPlayer(
 
     private val contentTypeAttempts = mutableMapOf<Int, Boolean>()
     private var updatePositionJob: Job? = null
+    private var isEventLoggerAttached = false
 
     private fun getPlayer(): ExoPlayer {
         val renderersFactory = DefaultRenderersFactory(context)
+            .setEnableDecoderFallback(true)
             .setExtensionRendererMode(
                 if (softDecode ?: Configs.videoPlayerForceAudioSoftDecode)
                     DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
@@ -73,6 +79,7 @@ class Media3VideoPlayer(
         return ExoPlayer
             .Builder(context)
             .setRenderersFactory(renderersFactory)
+            .setLoadControl(buildLiveLoadControl())
             .build()
             .apply { playWhenReady = true }
     }
@@ -82,14 +89,20 @@ class Media3VideoPlayer(
 
         videoPlayer.removeListener(playerListener)
         videoPlayer.removeAnalyticsListener(metadataListener)
-        videoPlayer.removeAnalyticsListener(eventLogger)
+        if (isEventLoggerAttached) {
+            videoPlayer.removeAnalyticsListener(eventLogger)
+            isEventLoggerAttached = false
+        }
         videoPlayer.release()
 
         videoPlayer = getPlayer()
 
         videoPlayer.addListener(playerListener)
         videoPlayer.addAnalyticsListener(metadataListener)
-        videoPlayer.addAnalyticsListener(eventLogger)
+        if (Configs.debugShowVideoPlayerMetadata) {
+            videoPlayer.addAnalyticsListener(eventLogger)
+            isEventLoggerAttached = true
+        }
 
         surfaceView?.let { setVideoSurfaceView(it) }
         textureView?.let { setVideoTextureView(it) }
@@ -105,7 +118,10 @@ class Media3VideoPlayer(
 
         return when (val type = contentType ?: Util.inferContentType(uri)) {
             C.CONTENT_TYPE_HLS -> {
-                HlsMediaSource.Factory(dataSourceFactory).createMediaSource(mediaItem)
+                HlsMediaSource.Factory(dataSourceFactory)
+                    // 跳过首段 chunk 探测，缩短 IPTV HLS 切台起播延迟
+                    .setAllowChunklessPreparation(true)
+                    .createMediaSource(mediaItem)
             }
 
             C.CONTENT_TYPE_RTSP -> {
@@ -278,19 +294,25 @@ class Media3VideoPlayer(
         }
     }
 
-    private val eventLogger = EventLogger()
+    private val eventLogger by lazy { EventLogger() }
 
     override fun initialize() {
         super.initialize()
         videoPlayer.addListener(playerListener)
         videoPlayer.addAnalyticsListener(metadataListener)
-        videoPlayer.addAnalyticsListener(eventLogger)
+        if (Configs.debugShowVideoPlayerMetadata) {
+            videoPlayer.addAnalyticsListener(eventLogger)
+            isEventLoggerAttached = true
+        }
     }
 
     override fun release() {
         videoPlayer.removeListener(playerListener)
         videoPlayer.removeAnalyticsListener(metadataListener)
-        videoPlayer.removeAnalyticsListener(eventLogger)
+        if (isEventLoggerAttached) {
+            videoPlayer.removeAnalyticsListener(eventLogger)
+            isEventLoggerAttached = false
+        }
         videoPlayer.release()
         super.release()
     }
@@ -331,5 +353,43 @@ class Media3VideoPlayer(
     override fun setVideoTextureView(textureView: TextureView) {
         this.textureView = textureView
         videoPlayer.setVideoTextureView(textureView)
+    }
+
+    companion object {
+        /**
+         * 直播低延迟 LoadControl（针对 TV 端 2.7GB 内存优化）：
+         * - 起播缓冲 2.5s -> 1.0s，重缓冲恢复 5.0s -> 2.5s
+         * - 最大缓冲 50s -> 25s，并限制 24MB 内存上限避免 4K 直播 OOM
+         */
+        fun buildLiveLoadControl(): LoadControl =
+            DefaultLoadControl.Builder()
+                .setBufferDurationsMs(
+                    /* minBufferMs = */ 10_000,
+                    /* maxBufferMs = */ 25_000,
+                    /* bufferForPlaybackMs = */ 1_000,
+                    /* bufferForPlaybackAfterRebufferMs = */ 2_500,
+                )
+                .setBackBuffer(0, false)
+                .setTargetBufferBytes(24 * 1024 * 1024)
+                .setPrioritizeTimeOverSizeThresholds(true)
+                .build()
+
+        /**
+         * 点播均衡 LoadControl：
+         * - 起播缓冲 2.5s -> 1.5s，重缓冲恢复 5.0s -> 3.0s
+         * - 保留 10s 回退缓冲以加速 -15s 快退，并限制 32MB 内存上限
+         */
+        fun buildVodLoadControl(): LoadControl =
+            DefaultLoadControl.Builder()
+                .setBufferDurationsMs(
+                    /* minBufferMs = */ 15_000,
+                    /* maxBufferMs = */ 35_000,
+                    /* bufferForPlaybackMs = */ 1_500,
+                    /* bufferForPlaybackAfterRebufferMs = */ 3_000,
+                )
+                .setBackBuffer(10_000, false)
+                .setTargetBufferBytes(32 * 1024 * 1024)
+                .setPrioritizeTimeOverSizeThresholds(true)
+                .build()
     }
 }

@@ -85,6 +85,7 @@ dependencies {
     implementation(libs.kotlinx.serialization)
     implementation(libs.kotlinx.collections.immutable)
     implementation(libs.androidx.material.icons.extended)
+    implementation(libs.androidx.profileinstaller)
 
     // 播放器
     val mediaSettingsFile = file("../../media/core_settings.gradle")

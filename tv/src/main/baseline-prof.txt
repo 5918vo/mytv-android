@@ -1,0 +1,39 @@
+# Baseline Profile rules for mytv-android (TV) cold startup and first-frame playback path.
+# AGP 8.0+ compiles this file together with AndroidX library profiles into assets/dexopt/baseline.prof
+# and androidx.profileinstaller installs it into ART on Android 7-11 (including mt5879 / API 30).
+
+# Application & Activity startup
+HSPLtop/yogiczy/mytv/tv/MyTVApplication;->**(**)**
+HSPLtop/yogiczy/mytv/tv/MainActivity;->**(**)**
+Ltop/yogiczy/mytv/tv/MyTVApplication;
+Ltop/yogiczy/mytv/tv/MainActivity;
+
+# Core startup data layer & parsers
+HSPLtop/yogiczy/mytv/core/data/AppData;->**(**)**
+HSPLtop/yogiczy/mytv/core/data/utils/SP;->**(**)**
+HSPLtop/yogiczy/mytv/core/data/repositories/iptv/parser/M3uIptvParser;->**(**)**
+HSPLtop/yogiczy/mytv/core/data/repositories/epg/EpgRepository;->**(**)**
+Ltop/yogiczy/mytv/core/data/AppData;
+Ltop/yogiczy/mytv/core/data/utils/SP;
+Ltop/yogiczy/mytv/core/data/repositories/iptv/parser/M3uIptvParser;
+Ltop/yogiczy/mytv/core/data/repositories/epg/EpgRepository;
+
+# First-frame TV UI, config & cached glass brushes
+HSPLtop/yogiczy/mytv/tv/ui/utils/Configs;->**(**)**
+HSPLtop/yogiczy/mytv/tv/ui/utils/LiquidGlass;->**(**)**
+HSPLtop/yogiczy/mytv/tv/ui/AppKt;->**(**)**
+HSPLtop/yogiczy/mytv/tv/ui/screens/main/MainScreenKt;->**(**)**
+HSPLtop/yogiczy/mytv/tv/ui/screens/main/components/MainContentKt;->**(**)**
+HSPLtop/yogiczy/mytv/tv/ui/screens/channel/ChannelScreenKt;->**(**)**
+Ltop/yogiczy/mytv/tv/ui/utils/Configs;
+Ltop/yogiczy/mytv/tv/ui/utils/LiquidGlass;
+Ltop/yogiczy/mytv/tv/ui/AppKt;
+Ltop/yogiczy/mytv/tv/ui/screens/main/MainScreenKt;
+Ltop/yogiczy/mytv/tv/ui/screens/main/components/MainContentKt;
+Ltop/yogiczy/mytv/tv/ui/screens/channel/ChannelScreenKt;
+
+# Media3 player initialization & channel switch path
+HSPLtop/yogiczy/mytv/tv/ui/screens/videoplayer/player/Media3VideoPlayer;->**(**)**
+HSPLtop/yogiczy/mytv/tv/ui/screens/videoplayer/player/Media3VideoPlayer$Companion;->**(**)**
+Ltop/yogiczy/mytv/tv/ui/screens/videoplayer/player/Media3VideoPlayer;
+Ltop/yogiczy/mytv/tv/ui/screens/videoplayer/player/Media3VideoPlayer$Companion;
