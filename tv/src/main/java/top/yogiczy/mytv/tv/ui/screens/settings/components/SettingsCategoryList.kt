@@ -91,8 +91,8 @@ private fun SettingsCategoryItem(
         shape = ListItemDefaults.shape(shape = itemShape),
         colors = ListItemDefaults.colors(
             containerColor = Color.Transparent,
-            contentColor = Color.White.copy(alpha = 0.85f),
-            selectedContainerColor = Color.Transparent,
+            contentColor = Color.White.copy(alpha = 0.78f),
+            selectedContainerColor = Color.White.copy(alpha = 0.14f),
             selectedContentColor = Color.White,
             focusedContainerColor = Color.White.copy(alpha = 0.94f),
             focusedContentColor = Color.Black,
@@ -108,12 +108,6 @@ private fun SettingsCategoryItem(
         },
         modifier = modifier
             .clip(itemShape)
-            .ifElse(
-                !isFocused,
-                Modifier
-                    .background(LiquidGlass.fillBrush(selected = isSelected), itemShape)
-                    .border(LiquidGlass.borderStroke(width = 1.dp, selected = isSelected), itemShape),
-            )
             .focusRequester(focusRequester)
             .onFocusChanged {
                 isFocused = it.isFocused || it.hasFocus

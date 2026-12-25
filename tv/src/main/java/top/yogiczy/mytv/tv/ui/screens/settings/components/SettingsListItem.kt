@@ -65,7 +65,7 @@ fun SettingsListItem(
     ListItem(
         shape = ListItemDefaults.shape(shape = itemShape),
         colors = ListItemDefaults.colors(
-            containerColor = Color.Transparent,
+            containerColor = Color.White.copy(alpha = 0.08f),
             contentColor = Color.White,
             focusedContainerColor = Color.White.copy(alpha = 0.94f),
             focusedContentColor = Color.Black,
@@ -103,12 +103,6 @@ fun SettingsListItem(
         supportingContent = { supportingContent?.let { Text(it) } },
         modifier = modifier
             .clip(itemShape)
-            .ifElse(
-                !isFocused,
-                Modifier
-                    .background(LiquidGlass.fillBrush(), itemShape)
-                    .border(LiquidGlass.borderStroke(width = 1.dp), itemShape),
-            )
             .focusRequester(focusRequester)
             .onFocusChanged { isFocused = it.isFocused || it.hasFocus }
             .handleKeyEvents(
