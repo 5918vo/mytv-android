@@ -1,6 +1,12 @@
 package top.yogiczy.mytv.core.data.repositories.vod
 
+import android.util.Base64
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -20,6 +26,8 @@ import top.yogiczy.mytv.core.data.entities.vod.VodHomeResult
 import top.yogiczy.mytv.core.data.entities.vod.VodItem
 import top.yogiczy.mytv.core.data.entities.vod.VodPageResult
 import top.yogiczy.mytv.core.data.entities.vod.VodPlayLine
+import top.yogiczy.mytv.core.data.entities.vod.VodRepoEntry
+import top.yogiczy.mytv.core.data.entities.vod.VodSearchResult
 import top.yogiczy.mytv.core.data.entities.vod.VodSite
 import java.io.IOException
 import java.net.URLEncoder
@@ -51,11 +59,30 @@ object VodRepository {
         if (trimmed.isEmpty()) throw IOException("点播订阅地址为空")
 
         val raw = fetchText(trimmed)
-        val cleaned = stripJsonComments(raw)
+        val decoded = decodeTvboxPayload(raw)
+        val cleaned = stripJsonComments(decoded)
         val root = try {
             json.parseToJsonElement(cleaned).jsonObject
         } catch (ex: Exception) {
             throw IOException("配置不是有效 JSON（可能返回了网页、加密内容或网关错误）")
+        }
+
+        // 情况 0：TVBox 多仓配置（含 urls 数组）
+        val urlsArray = root["urls"]?.jsonArray
+        if (urlsArray != null && urlsArray.isNotEmpty() && !root.containsKey("sites")) {
+            val repos = buildList {
+                for (el in urlsArray) {
+                    val obj = el as? JsonObject ?: continue
+                    val repoUrl = obj.str("url")
+                    if (repoUrl.startsWith("http", ignoreCase = true)) {
+                        add(VodRepoEntry(name = obj.str("name").ifEmpty { repoUrl }, url = repoUrl))
+                    }
+                }
+            }
+            return@runCatching VodConfig(
+                sourceUrl = trimmed,
+                repoEntries = repos,
+            )
         }
 
         // 情况 A：直接是苹果 CMS JSON API（含 list / class 字段）
@@ -149,6 +176,28 @@ object VodRepository {
             page = root["page"]?.jsonPrimitive?.intOrNull ?: page,
             pageCount = root["pagecount"]?.jsonPrimitive?.intOrNull ?: 1,
         )
+    }
+
+    /**
+     * 跨多个可搜索站点并发聚合搜索。
+     */
+    suspend fun searchAll(
+        sites: List<VodSite>,
+        keyword: String,
+        maxSites: Int = 8,
+    ): List<VodSearchResult> = coroutineScope {
+        val targets = sites.filter { it.searchable }.take(maxSites)
+        if (targets.isEmpty() || keyword.isBlank()) return@coroutineScope emptyList()
+
+        val semaphore = Semaphore(4)
+        targets.map { site ->
+            async(Dispatchers.IO) {
+                semaphore.withPermit {
+                    search(site, keyword, page = 1).getOrNull()?.items.orEmpty()
+                        .map { VodSearchResult(site = site, item = it) }
+                }
+            }
+        }.awaitAll().flatten()
     }
 
     suspend fun fetchDetail(site: VodSite, vodId: String): Result<VodDetail> = runCatching {
@@ -269,6 +318,23 @@ object VodRepository {
 
     private fun JsonObject.str(key: String): String =
         this[key]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+
+    /**
+     * 兼容 TVBox 常见的 `任意前缀**<Base64>` 包装格式。
+     */
+    private fun decodeTvboxPayload(raw: String): String {
+        val trimmed = raw.trim()
+        if (trimmed.startsWith("{")) return trimmed
+        val markerIdx = trimmed.indexOf("**")
+        if (markerIdx >= 0) {
+            val encoded = trimmed.substring(markerIdx + 2).replace("\\s+".toRegex(), "")
+            runCatching {
+                val decoded = String(Base64.decode(encoded, Base64.DEFAULT), Charsets.UTF_8)
+                if (decoded.trimStart().startsWith("{")) return decoded
+            }
+        }
+        return trimmed
+    }
 
     /**
      * 安全去掉 TVBox JSON 中常见的整行 `//` 注释（不破坏字符串里的 `http://`）。

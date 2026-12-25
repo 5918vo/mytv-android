@@ -7,6 +7,7 @@ import top.yogiczy.mytv.core.data.entities.epgsource.EpgSource
 import top.yogiczy.mytv.core.data.entities.epgsource.EpgSourceList
 import top.yogiczy.mytv.core.data.entities.iptvsource.IptvSource
 import top.yogiczy.mytv.core.data.entities.iptvsource.IptvSourceList
+import top.yogiczy.mytv.core.data.entities.vod.VodFavoriteItem
 import top.yogiczy.mytv.core.data.entities.vod.VodHistoryItem
 import top.yogiczy.mytv.core.data.utils.Constants
 import top.yogiczy.mytv.core.data.utils.SP
@@ -46,6 +47,15 @@ object Configs {
 
         /** 点播观看历史与断点续播记录 */
         VOD_HISTORY_LIST,
+
+        /** 点播收藏列表 */
+        VOD_FAVORITE_LIST,
+
+        /** 点播跳过片头（秒） */
+        VOD_SKIP_INTRO_SEC,
+
+        /** 点播跳过片尾（秒） */
+        VOD_SKIP_OUTRO_SEC,
 
         /** ==================== 直播源 ==================== */
         /** 上一次频道序号 */
@@ -230,6 +240,35 @@ object Configs {
         }
         vodHistoryList = updated
     }
+
+    /** 点播收藏列表 */
+    var vodFavoriteList: List<VodFavoriteItem>
+        get() = runCatching {
+            val raw = SP.getString(KEY.VOD_FAVORITE_LIST.name, "")
+            if (raw.isBlank()) emptyList()
+            else Json.decodeFromString<List<VodFavoriteItem>>(raw)
+        }.getOrDefault(emptyList())
+        set(value) = SP.putString(KEY.VOD_FAVORITE_LIST.name, Json.encodeToString(value))
+
+    fun toggleVodFavorite(item: VodFavoriteItem): Boolean {
+        val exists = vodFavoriteList.any { it.siteApi == item.siteApi && it.vodId == item.vodId }
+        vodFavoriteList = if (exists) {
+            vodFavoriteList.filterNot { it.siteApi == item.siteApi && it.vodId == item.vodId }
+        } else {
+            listOf(item.copy(addedAt = System.currentTimeMillis())) + vodFavoriteList
+        }
+        return !exists
+    }
+
+    /** 点播跳过片头秒数（0 表示关闭） */
+    var vodSkipIntroSec: Int
+        get() = SP.getInt(KEY.VOD_SKIP_INTRO_SEC.name, 0)
+        set(value) = SP.putInt(KEY.VOD_SKIP_INTRO_SEC.name, value.coerceAtLeast(0))
+
+    /** 点播跳过片尾秒数（0 表示关闭） */
+    var vodSkipOutroSec: Int
+        get() = SP.getInt(KEY.VOD_SKIP_OUTRO_SEC.name, 0)
+        set(value) = SP.putInt(KEY.VOD_SKIP_OUTRO_SEC.name, value.coerceAtLeast(0))
 
     /** ==================== 直播源 ==================== */
     /** 上一次直播源序号 */

@@ -14,9 +14,16 @@ data class VodSite(
 )
 
 @Immutable
+data class VodRepoEntry(
+    val name: String,
+    val url: String,
+)
+
+@Immutable
 data class VodConfig(
     val sourceUrl: String = "",
     val sites: List<VodSite> = emptyList(),
+    val repoEntries: List<VodRepoEntry> = emptyList(),
     val skippedSpiderCount: Int = 0,
     val liveUrlCount: Int = 0,
 )
@@ -91,5 +98,25 @@ data class VodHistoryItem(
     val positionMs: Long = 0L,
     val durationMs: Long = 0L,
     val updatedAt: Long = System.currentTimeMillis(),
+)
+
+@Serializable
+@Immutable
+data class VodFavoriteItem(
+    val siteKey: String = "",
+    val siteName: String = "",
+    val siteApi: String = "",
+    val vodId: String = "",
+    val vodName: String = "",
+    val vodPic: String = "",
+    val remarks: String = "",
+    val typeName: String = "",
+    val addedAt: Long = System.currentTimeMillis(),
+)
+
+@Immutable
+data class VodSearchResult(
+    val site: VodSite,
+    val item: VodItem,
 )
 
