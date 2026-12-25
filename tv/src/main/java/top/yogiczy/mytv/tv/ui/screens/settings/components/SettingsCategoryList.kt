@@ -107,7 +107,6 @@ private fun SettingsCategoryItem(
             )
         },
         modifier = modifier
-            .clip(itemShape)
             .focusRequester(focusRequester)
             .onFocusChanged {
                 isFocused = it.isFocused || it.hasFocus

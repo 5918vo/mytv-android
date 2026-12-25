@@ -102,7 +102,6 @@ fun SettingsListItem(
         },
         supportingContent = { supportingContent?.let { Text(it) } },
         modifier = modifier
-            .clip(itemShape)
             .focusRequester(focusRequester)
             .onFocusChanged { isFocused = it.isFocused || it.hasFocus }
             .handleKeyEvents(
