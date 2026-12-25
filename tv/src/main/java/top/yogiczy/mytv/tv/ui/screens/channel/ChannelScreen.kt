@@ -203,6 +203,35 @@ private fun ChannelScreenBottom(
         ChannelList(channelGroupList.channelList.filter { favoriteNames.contains(it.name) })
     }
 
+    // 预计算频道全局编号映射，避免 LazyRow 每个 item 调用 O(N) 的 flatMap + indexOfFirst
+    val channelNumberMap = remember(channelGroupList) {
+        buildMap {
+            var num = 1
+            for (group in channelGroupList) {
+                for (channel in group.channelList) {
+                    if (!containsKey(channel)) {
+                        put(channel, num.toString().padStart(2, '0'))
+                        num++
+                    }
+                }
+            }
+        }
+    }
+
+    // 预计算所有 EPG 映射（避免每次重组重复线性查找）
+    val epgList = epgListProvider()
+    val recentEpgMap = remember(channelGroupList, epgList) {
+        buildMap {
+            for (group in channelGroupList) {
+                for (channel in group.channelList) {
+                    if (!containsKey(channel)) {
+                        put(channel, epgList.recentProgramme(channel))
+                    }
+                }
+            }
+        }
+    }
+
     val tabs = remember(channelGroupList, favoriteEnabled, favoriteChannels) {
         buildList {
             if (favoriteEnabled && favoriteChannels.isNotEmpty()) {
@@ -262,7 +291,12 @@ private fun ChannelScreenBottom(
     val activeTab = tabs.getOrNull(safeTabIndex)
 
     val tabListState = rememberLazyListState(max(0, safeTabIndex - 1))
+    var hasInitializedTabScroll by remember { mutableStateOf(false) }
     LaunchedEffect(safeTabIndex) {
+        if (!hasInitializedTabScroll) {
+            hasInitializedTabScroll = true
+            return@LaunchedEffect
+        }
         if (tabs.isNotEmpty()) {
             tabListState.animateScrollToItem(max(0, safeTabIndex - 1))
         }
@@ -303,19 +337,27 @@ private fun ChannelScreenBottom(
                 ) {
                     itemsIndexed(tabs, key = { _, item -> item.key }) { idx, tab ->
                         val isSelected = idx == safeTabIndex
-                        val pillShape = RoundedCornerShape(50)
+                        val pillShape = remember { RoundedCornerShape(50) }
                         Surface(
                             modifier = Modifier
                                 .onFocusChanged { focusState ->
                                     if (focusState.isFocused || focusState.hasFocus) {
-                                        selectedTabIndex = idx
-                                        onChannelFavoriteListVisibleChange(tab.isFavorite)
+                                        if (selectedTabIndex != idx) {
+                                            selectedTabIndex = idx
+                                        }
+                                        if (channelFavoriteListVisibleProvider() != tab.isFavorite) {
+                                            onChannelFavoriteListVisibleChange(tab.isFavorite)
+                                        }
                                         onUserAction()
                                     }
                                 },
                             onClick = {
-                                selectedTabIndex = idx
-                                onChannelFavoriteListVisibleChange(tab.isFavorite)
+                                if (selectedTabIndex != idx) {
+                                    selectedTabIndex = idx
+                                }
+                                if (channelFavoriteListVisibleProvider() != tab.isFavorite) {
+                                    onChannelFavoriteListVisibleChange(tab.isFavorite)
+                                }
                                 onUserAction()
                             },
                             shape = ClickableSurfaceDefaults.shape(pillShape),
@@ -390,13 +432,12 @@ private fun ChannelScreenBottom(
                         ),
                         horizontalArrangement = Arrangement.spacedBy(16.dp),
                     ) {
-                        itemsIndexed(activeTab.channels) { _, channel ->
-                            val globalIdx = channelGroupList.channelIdx(channel)
-                            val channelNo = if (globalIdx >= 0) {
-                                (globalIdx + 1).toString().padStart(2, '0')
-                            } else {
-                                ""
-                            }
+                        itemsIndexed(
+                            activeTab.channels,
+                            key = { idx, ch -> "${idx}_${ch.name}" },
+                        ) { _, channel ->
+                            val channelNo = channelNumberMap[channel].orEmpty()
+                            val recentProgramme = recentEpgMap[channel]
                             ChannelItem(
                                 modifier = Modifier.width(148.dp),
                                 channelProvider = { channel },
@@ -405,9 +446,7 @@ private fun ChannelScreenBottom(
                                 showChannelLogoProvider = showChannelLogoProvider,
                                 onChannelSelected = { onChannelSelected(channel) },
                                 onChannelFavoriteToggle = { onChannelFavoriteToggle(channel) },
-                                recentEpgProgrammeProvider = {
-                                    epgListProvider().recentProgramme(channel)
-                                },
+                                recentEpgProgrammeProvider = { recentProgramme },
                                 showEpgProgrammeProgressProvider = showEpgProgrammeProgressProvider,
                                 initialFocusedProvider = {
                                     channel == currentChannel && !initialChannelFocused

@@ -17,7 +17,7 @@ object Constants {
     /**
      * 应用 代码仓库
      */
-    const val APP_REPO = "https://github.com/yaoxieyoulei/mytv-android"
+    const val APP_REPO = "https://github.com/5918vo/mytv-android"
 
     /**
      * IPTV直播源
@@ -57,8 +57,8 @@ object Constants {
      * Git最新版本信息
      */
     val GIT_RELEASE_LATEST_URL = mapOf(
-        "stable" to "https://ghp.ci/https://raw.githubusercontent.com/yaoxieyoulei/mytv-android-update/main/tv-stable.json",
-        "beta" to "https://ghp.ci/https://raw.githubusercontent.com/yaoxieyoulei/mytv-android-update/main/tv-beta.json",
+        "stable" to "https://api.github.com/repos/5918vo/mytv-android/releases/latest",
+        "beta" to "https://api.github.com/repos/5918vo/mytv-android/releases/latest",
     )
 
     /**
