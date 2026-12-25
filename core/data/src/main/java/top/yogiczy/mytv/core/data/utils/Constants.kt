@@ -49,6 +49,11 @@ object Constants {
     )
 
     /**
+     * 默认点播订阅源（TVBox 配置 JSON 或苹果 CMS JSON API）
+     */
+    const val DEFAULT_VOD_SOURCE_URL = "http://www.饭太硬.cc/tv"
+
+    /**
      * 节目单刷新时间阈值（小时）
      */
     const val EPG_REFRESH_TIME_THRESHOLD = 2 // 不到2点不刷新

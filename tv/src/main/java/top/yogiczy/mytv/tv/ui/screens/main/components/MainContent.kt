@@ -54,6 +54,7 @@ fun MainContent(
     channelGroupListProvider: () -> ChannelGroupList = { ChannelGroupList() },
     filteredChannelGroupListProvider: () -> ChannelGroupList = { ChannelGroupList() },
     epgListProvider: () -> EpgList = { EpgList() },
+    onShowVod: () -> Unit = {},
     settingsViewModel: SettingsViewModel = viewModel(),
 ) {
     val coroutineScope = rememberCoroutineScope()
@@ -321,6 +322,10 @@ fun MainContent(
             onShowEpg = {
                 mainContentState.isQuickOpScreenVisible = false
                 mainContentState.isEpgScreenVisible = true
+            },
+            onShowVod = {
+                mainContentState.isQuickOpScreenVisible = false
+                onShowVod()
             },
             onShowChannelUrl = {
                 mainContentState.isQuickOpScreenVisible = false

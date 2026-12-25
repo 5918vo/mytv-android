@@ -36,6 +36,10 @@ object Configs {
         /** 显示布局网格 */
         DEBUG_SHOW_LAYOUT_GRIDS,
 
+        /** ==================== 点播 ==================== */
+        /** 点播订阅地址（TVBox JSON 或苹果 CMS JSON） */
+        VOD_SOURCE_URL,
+
         /** ==================== 直播源 ==================== */
         /** 上一次频道序号 */
         IPTV_LAST_CHANNEL_IDX,
@@ -181,6 +185,12 @@ object Configs {
     var debugShowLayoutGrids: Boolean
         get() = SP.getBoolean(KEY.DEBUG_SHOW_LAYOUT_GRIDS.name, false)
         set(value) = SP.putBoolean(KEY.DEBUG_SHOW_LAYOUT_GRIDS.name, value)
+
+    /** ==================== 点播 ==================== */
+    /** 点播订阅地址（默认 http://www.饭太硬.cc/tv，可通过 :10481 修改） */
+    var vodSourceUrl: String
+        get() = SP.getString(KEY.VOD_SOURCE_URL.name, Constants.DEFAULT_VOD_SOURCE_URL)
+        set(value) = SP.putString(KEY.VOD_SOURCE_URL.name, value)
 
     /** ==================== 直播源 ==================== */
     /** 上一次直播源序号 */

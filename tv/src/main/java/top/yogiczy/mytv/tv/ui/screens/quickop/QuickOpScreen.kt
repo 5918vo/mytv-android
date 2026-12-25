@@ -84,6 +84,7 @@ fun QuickOpScreen(
     currentPlaybackEpgProgrammeProvider: () -> EpgProgramme? = { null },
     videoPlayerMetadataProvider: () -> VideoPlayer.Metadata = { VideoPlayer.Metadata() },
     onShowEpg: () -> Unit = {},
+    onShowVod: () -> Unit = {},
     onShowChannelUrl: () -> Unit = {},
     onShowVideoPlayerController: () -> Unit = {},
     onShowVideoPlayerDisplayMode: () -> Unit = {},
@@ -123,6 +124,7 @@ fun QuickOpScreen(
             currentPlaybackEpgProgrammeProvider = currentPlaybackEpgProgrammeProvider,
             videoPlayerMetadataProvider = videoPlayerMetadataProvider,
             onShowEpg = onShowEpg,
+            onShowVod = onShowVod,
             onShowChannelUrl = onShowChannelUrl,
             onShowVideoPlayerController = onShowVideoPlayerController,
             onShowVideoPlayerDisplayMode = onShowVideoPlayerDisplayMode,
@@ -274,6 +276,7 @@ private fun QuickOpScreenBottom(
     currentPlaybackEpgProgrammeProvider: () -> EpgProgramme? = { null },
     videoPlayerMetadataProvider: () -> VideoPlayer.Metadata = { VideoPlayer.Metadata() },
     onShowEpg: () -> Unit = {},
+    onShowVod: () -> Unit = {},
     onShowChannelUrl: () -> Unit = {},
     onShowVideoPlayerController: () -> Unit = {},
     onShowVideoPlayerDisplayMode: () -> Unit = {},
@@ -321,6 +324,7 @@ private fun QuickOpScreenBottom(
 
             QuickOpBtnList(
                 onShowEpg = onShowEpg,
+                onShowVod = onShowVod,
                 onShowChannelUrl = onShowChannelUrl,
                 onShowVideoPlayerController = onShowVideoPlayerController,
                 onShowVideoPlayerDisplayMode = onShowVideoPlayerDisplayMode,

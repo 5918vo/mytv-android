@@ -119,6 +119,25 @@
                         </van-collapse>
                     </van-cell-group>
 
+                    <van-cell-group inset title="点播源">
+                        <van-cell title="点播订阅地址">
+                            <template #label>
+                                <van-space class="w-full" direction="vertical" size="small">
+                                    <span>支持 TVBox 配置 JSON 或苹果 CMS v10 API</span>
+
+                                    <van-field label="链接" class="!pl-0" placeholder="http://www.饭太硬.cc/tv"
+                                        v-model="vodSourceUrl" type="textarea" rows="2" input-align="right"></van-field>
+
+                                    <div class="flex justify-end">
+                                        <van-button @click="pushVodSource" size="small" type="primary">
+                                            推送点播源
+                                        </van-button>
+                                    </div>
+                                </van-space>
+                            </template>
+                        </van-cell>
+                    </van-cell-group>
+
                     <van-cell-group inset title="节目单">
                         <van-cell title="自定义节目单">
                             <template #label>
@@ -227,6 +246,9 @@
                         vant.showLoadingToast({ message: '加载中...', forbidClick: true, duration: 0 })
                         info.value = await (await requestApi('/api/info')).json()
                         info.value.logHistory = info.value.logHistory.reverse()
+                        if (info.value.vodSourceUrl) {
+                            vodSourceUrl.value = info.value.vodSourceUrl
+                        }
                         vant.closeToast()
                     } catch (e) {
                         vant.showFailToast('无法获取信息')
@@ -353,6 +375,27 @@
                 }
 
 
+                const vodSourceUrl = ref('')
+                async function pushVodSource() {
+                    if (!vodSourceUrl.value.trim()) {
+                        vant.showFailToast('请填写点播订阅地址')
+                        return
+                    }
+
+                    try {
+                        vant.showLoadingToast({ message: '加载中...', forbidClick: true, duration: 0 })
+                        await requestApi('/api/vod-source/push', {
+                            method: "POST",
+                            body: JSON.stringify({ url: vodSourceUrl.value.trim() }),
+                            headers: { 'Content-Type': 'application/json' }
+                        })
+                        vant.showSuccessToast("推送点播源成功")
+                    } catch (e) {
+                        vant.showFailToast('推送点播源失败')
+                        console.error(e)
+                    }
+                }
+
                 const epgSource = ref({ name: `添加于${dayjs().format('YYYY-MM-DD HH:mm:ss')}`, url: '' })
                 async function pushEpgSource() {
                     if (!epgSource.value.name) {
@@ -430,6 +473,8 @@
                     expandedGroups,
                     checkIptvSource,
                     pushFilteredIptvSource,
+                    vodSourceUrl,
+                    pushVodSource,
                     epgSource,
                     pushEpgSource,
                     videoPlayerUserAgent,

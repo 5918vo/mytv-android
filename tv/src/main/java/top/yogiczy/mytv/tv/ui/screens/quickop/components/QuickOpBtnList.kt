@@ -8,6 +8,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AspectRatio
 import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.EventNote
+import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Tune
@@ -27,6 +28,7 @@ import top.yogiczy.mytv.tv.ui.utils.focusOnLaunched
 fun QuickOpBtnList(
     modifier: Modifier = Modifier,
     onShowEpg: () -> Unit = {},
+    onShowVod: () -> Unit = {},
     onShowChannelUrl: () -> Unit = {},
     onShowVideoPlayerController: () -> Unit = {},
     onShowVideoPlayerDisplayMode: () -> Unit = {},
@@ -55,6 +57,14 @@ fun QuickOpBtnList(
                 icon = Icons.Default.EventNote,
                 title = { Text("节目单") },
                 onSelect = onShowEpg,
+            )
+        }
+
+        item {
+            QuickOpBtn(
+                icon = Icons.Default.Movie,
+                title = { Text("点播") },
+                onSelect = onShowVod,
             )
         }
 

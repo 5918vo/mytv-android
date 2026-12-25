@@ -71,6 +71,10 @@ object HttpServer : Loggable() {
                     handleEpgSourcePush(request, response)
                 }
 
+                server.post("/api/vod-source/push") { request, response ->
+                    handleVodSourcePush(request, response)
+                }
+
                 server.post("/api/video-player-user-agent/push") { request, response ->
                     handleVideoPlayerUserAgentPush(request, response)
                 }
@@ -123,6 +127,7 @@ object HttpServer : Loggable() {
                     AppInfo(
                         appTitle = Constants.APP_TITLE,
                         appRepo = Constants.APP_REPO,
+                        vodSourceUrl = Configs.vodSourceUrl,
                         logHistory = Logger.history,
                     )
                 )
@@ -216,6 +221,18 @@ object HttpServer : Loggable() {
             Configs.epgSourceCurrent = it
         }
 
+        wrapResponse(response).send("success")
+    }
+
+    private fun handleVodSourcePush(
+        request: AsyncHttpServerRequest,
+        response: AsyncHttpServerResponse,
+    ) {
+        val body = request.getBody<JSONObjectBody>().get()
+        val url = body.optString("url", "").trim()
+        if (url.isNotEmpty()) {
+            Configs.vodSourceUrl = url
+        }
         wrapResponse(response).send("success")
     }
 
@@ -423,6 +440,7 @@ object HttpServer : Loggable() {
 private data class AppInfo(
     val appTitle: String,
     val appRepo: String,
+    val vodSourceUrl: String = Constants.DEFAULT_VOD_SOURCE_URL,
     val logHistory: List<Logger.HistoryItem>,
 )
 

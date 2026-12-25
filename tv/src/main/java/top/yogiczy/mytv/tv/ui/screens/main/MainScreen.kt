@@ -34,6 +34,7 @@ import top.yogiczy.mytv.tv.ui.rememberChildPadding
 import top.yogiczy.mytv.tv.ui.screens.main.components.MainContent
 import top.yogiczy.mytv.tv.ui.screens.settings.SettingsScreen
 import top.yogiczy.mytv.tv.ui.screens.settings.SettingsViewModel
+import top.yogiczy.mytv.tv.ui.screens.vod.VodScreen
 import top.yogiczy.mytv.tv.ui.theme.MyTVTheme
 import top.yogiczy.mytv.tv.ui.tooling.PreviewWithLayoutGrids
 import top.yogiczy.mytv.tv.ui.utils.captureBackKey
@@ -48,6 +49,15 @@ fun MainScreen(
     settingsViewModel: SettingsViewModel = viewModel(),
 ) {
     val uiState by mainViewModel.uiState.collectAsState()
+    var isVodMode by remember { mutableStateOf(false) }
+
+    if (isVodMode) {
+        VodScreen(
+            modifier = modifier,
+            onSwitchToLive = { isVodMode = false },
+        )
+        return
+    }
 
     when (val s = uiState) {
         is MainUiState.Ready -> MainContent(
@@ -57,6 +67,7 @@ fun MainScreen(
                 ChannelGroupList(s.channelGroupList.filter { it.name !in settingsViewModel.iptvChannelGroupHiddenList })
             },
             epgListProvider = { s.epgList },
+            onShowVod = { isVodMode = true },
             onBackPressed = onBackPressed,
         )
 
