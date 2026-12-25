@@ -66,7 +66,10 @@
                                         </van-field>
                                     </template>
 
-                                    <div class="flex justify-end">
+                                    <div class="flex justify-end gap-2">
+                                        <van-button @click="checkIptvSource" :loading="checkingSource" size="small" type="default">
+                                            解析测速
+                                        </van-button>
                                         <van-button @click="pushIptvSource" size="small" type="primary">
                                             推送直播源
                                         </van-button>
@@ -74,6 +77,46 @@
                                 </van-space>
                             </template>
                         </van-cell>
+                    </van-cell-group>
+
+                    <van-cell-group v-if="checkReport" inset title="测速检测结果">
+                        <van-cell>
+                            <template #title>
+                                <div class="flex flex-col gap-2">
+                                    <div class="flex flex-wrap gap-1 items-center">
+                                        <van-tag type="primary">分组 {{ checkReport.groupCount }}</van-tag>
+                                        <van-tag type="success">频道 {{ checkReport.aliveChannelCount }}/{{ checkReport.channelCount }}</van-tag>
+                                        <van-tag type="success">可用 {{ checkReport.aliveUrlCount }}</van-tag>
+                                        <van-tag type="danger">失效 {{ checkReport.deadUrlCount }}</van-tag>
+                                    </div>
+                                    <van-button @click="pushFilteredIptvSource" :disabled="checkReport.aliveChannelCount === 0" size="small" type="success" block>
+                                        过滤死链并推送（按延迟排序）
+                                    </van-button>
+                                </div>
+                            </template>
+                        </van-cell>
+
+                        <van-collapse v-model="expandedGroups">
+                            <van-collapse-item
+                                v-for="group in checkReport.groups"
+                                :key="group.name"
+                                :name="group.name"
+                                :title="`${group.name}（${group.alive}/${group.total}）`"
+                            >
+                                <div class="flex flex-col gap-1">
+                                    <div
+                                        v-for="(ch, idx) in group.channels"
+                                        :key="idx"
+                                        class="flex justify-between items-center text-12px py-2px"
+                                    >
+                                        <span class="van-ellipsis pr-8px">{{ ch.name }} ({{ ch.urlCount }}线)</span>
+                                        <van-tag :type="ch.ok ? 'success' : 'danger'" plain>
+                                            {{ ch.ok ? ch.statusText : `失效` }}
+                                        </van-tag>
+                                    </div>
+                                </div>
+                            </van-collapse-item>
+                        </van-collapse>
                     </van-cell-group>
 
                     <van-cell-group inset title="节目单">
@@ -204,7 +247,7 @@
                         return
                     }
 
-                    if (!iptvSource.value.type === 'url' && !iptvSource.value.url) {
+                    if (iptvSource.value.type === 'url' && !iptvSource.value.url) {
                         vant.showFailToast('请填写直播源链接')
                         return
                     }
@@ -239,6 +282,74 @@
                         iptvSource.value.content = content;
                     };
                     reader.readAsText(file.file);
+                }
+
+                const checkingSource = ref(false)
+                const checkReport = ref(null)
+                const expandedGroups = ref([])
+
+                async function checkIptvSource() {
+                    if (iptvSource.value.type === 'url' && !iptvSource.value.url) {
+                        vant.showFailToast('请填写直播源链接')
+                        return
+                    }
+                    if (iptvSource.value.type === 'file' && !iptvSource.value.filePath) {
+                        vant.showFailToast('请填写直播源文件路径')
+                        return
+                    }
+                    if (iptvSource.value.type === 'content' && !iptvSource.value.content) {
+                        vant.showFailToast('请填写直播源内容')
+                        return
+                    }
+
+                    checkingSource.value = true
+                    checkReport.value = null
+                    expandedGroups.value = []
+                    try {
+                        vant.showLoadingToast({ message: 'TV 正在解析测速…', forbidClick: true, duration: 0 })
+                        const resp = await requestApi('/api/iptv-source/check', {
+                            method: "POST",
+                            body: JSON.stringify({
+                                ...iptvSource.value,
+                                ua: videoPlayerUserAgent.value || '',
+                            }),
+                            headers: { 'Content-Type': 'application/json' }
+                        })
+                        const report = await resp.json()
+                        checkReport.value = report
+                        vant.showSuccessToast(`完成：可用 ${report.aliveUrlCount} / 失效 ${report.deadUrlCount}`)
+                    } catch (e) {
+                        vant.showFailToast('解析测速失败')
+                        console.error(e)
+                    } finally {
+                        checkingSource.value = false
+                    }
+                }
+
+                async function pushFilteredIptvSource() {
+                    if (!checkReport.value || !checkReport.value.filteredM3u) {
+                        vant.showFailToast('请先执行解析测速')
+                        return
+                    }
+                    const baseName = iptvSource.value.name || `测速源${dayjs().format('MM-DD HH:mm')}`
+                    try {
+                        vant.showLoadingToast({ message: '正在推送…', forbidClick: true, duration: 0 })
+                        await requestApi('/api/iptv-source/push', {
+                            method: "POST",
+                            body: JSON.stringify({
+                                name: `${baseName} (${checkReport.value.aliveChannelCount}台)`,
+                                type: 'content',
+                                url: '',
+                                filePath: '',
+                                content: checkReport.value.filteredM3u,
+                            }),
+                            headers: { 'Content-Type': 'application/json' }
+                        })
+                        vant.showSuccessToast(`已推送 ${checkReport.value.aliveChannelCount} 个可用频道`)
+                    } catch (e) {
+                        vant.showFailToast('推送失败')
+                        console.error(e)
+                    }
                 }
 
 
@@ -314,6 +425,11 @@
                     iptvSource,
                     pushIptvSource,
                     uploadIptvSourceContentAfterRead,
+                    checkingSource,
+                    checkReport,
+                    expandedGroups,
+                    checkIptvSource,
+                    pushFilteredIptvSource,
                     epgSource,
                     pushEpgSource,
                     videoPlayerUserAgent,

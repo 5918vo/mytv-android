@@ -43,7 +43,9 @@ fun SettingsCategoryContent(
             SettingsCategories.HTTP -> SettingsCategoryHttp()
             SettingsCategories.DEBUG -> SettingsCategoryDebug()
             SettingsCategories.LOG -> SettingsCategoryLog()
-            SettingsCategories.MORE -> SettingsCategoryPush()
+            SettingsCategories.MORE -> SettingsCategoryPush(
+                channelGroupListProvider = channelGroupListProvider,
+            )
         }
     }
 }

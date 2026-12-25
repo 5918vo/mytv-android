@@ -13,6 +13,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.LocalContentColor
@@ -58,10 +64,22 @@ fun ChannelItemGroupList(
     }
 
     LazyColumn(
-        modifier = modifier,
+        modifier = modifier
+            .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+            .drawWithContent {
+                drawContent()
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        0.0f to Color.Transparent,
+                        0.12f to Color.Black,
+                        1.0f to Color.Black,
+                    ),
+                    blendMode = BlendMode.DstIn,
+                )
+            },
         state = groupListState,
         verticalArrangement = Arrangement.spacedBy(20.dp),
-        contentPadding = PaddingValues(bottom = childPadding.bottom),
+        contentPadding = PaddingValues(top = 8.dp, bottom = childPadding.bottom),
     ) {
         itemsIndexed(channelGroupList) { index, channelGroup ->
             Row(

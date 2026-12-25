@@ -1,8 +1,11 @@
 package top.yogiczy.mytv.tv.ui.screens.epgsource
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -31,7 +34,8 @@ import top.yogiczy.mytv.tv.ui.screens.epgsource.components.EpgSourceItem
 import top.yogiczy.mytv.tv.ui.screens.settings.components.SettingsCategoryPush
 import top.yogiczy.mytv.tv.ui.theme.MyTVTheme
 import top.yogiczy.mytv.tv.ui.tooling.PreviewWithLayoutGrids
-import top.yogiczy.mytv.tv.ui.utils.Configs.iptvSourceList
+import top.yogiczy.mytv.tv.ui.utils.captureBackKey
+import top.yogiczy.mytv.tv.ui.utils.focusOnLaunched
 import top.yogiczy.mytv.tv.ui.utils.focusOnLaunchedSaveable
 import top.yogiczy.mytv.tv.ui.utils.handleKeyEvents
 import top.yogiczy.mytv.tv.ui.utils.ifElse
@@ -51,6 +55,7 @@ fun EpgSourceScreen(
     val currentEpgSourceIdx = epgSourceList.indexOf(currentEpgSource)
 
     val focusManager = LocalFocusManager.current
+    var showPush by remember { mutableStateOf(false) }
 
     Drawer(
         position = DrawerPosition.Bottom,
@@ -69,7 +74,7 @@ fun EpgSourceScreen(
                 EpgSourceItem(
                     modifier = Modifier.ifElse(
                         max(0, currentEpgSourceIdx) == index,
-                        Modifier.focusOnLaunchedSaveable(iptvSourceList),
+                        Modifier.focusOnLaunchedSaveable(epgSourceList),
                     ),
                     epgSourceProvider = { source },
                     isSelectedProvider = { index == currentEpgSourceIdx },
@@ -86,10 +91,9 @@ fun EpgSourceScreen(
             item {
                 val popupManager = LocalPopupManager.current
                 val focusRequester = remember { FocusRequester() }
-                var showPush by remember { mutableStateOf(false) }
 
                 ListItem(
-                    modifier = modifier
+                    modifier = Modifier
                         .focusRequester(focusRequester)
                         .handleKeyEvents(
                             onSelect = {
@@ -103,10 +107,29 @@ fun EpgSourceScreen(
                         Text("添加自定义节目单")
                     },
                 )
+            }
+        }
+    }
 
-                SimplePopup(
-                    visibleProvider = { showPush },
-                    onDismissRequest = { showPush = false },
+    SimplePopup(
+        visibleProvider = { showPush },
+        onDismissRequest = { showPush = false },
+    ) {
+        Box(
+            modifier = Modifier
+                .captureBackKey { showPush = false }
+                .focusOnLaunched(),
+        ) {
+            Drawer(
+                position = DrawerPosition.Bottom,
+                onDismissRequest = { showPush = false },
+                header = { Text("扫码推送节目单") },
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(260.dp)
+                        .padding(horizontal = 16.dp),
                 ) {
                     SettingsCategoryPush()
                 }

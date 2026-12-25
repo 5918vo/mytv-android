@@ -63,6 +63,10 @@ object HttpServer : Loggable() {
                     handleIptvSourcePush(request, response)
                 }
 
+                server.post("/api/iptv-source/check") { request, response ->
+                    handleIptvSourceCheck(request, response)
+                }
+
                 server.post("/api/epg-source/push") { request, response ->
                     handleEpgSourcePush(request, response)
                 }
@@ -131,11 +135,11 @@ object HttpServer : Loggable() {
         response: AsyncHttpServerResponse,
     ) {
         val body = request.getBody<JSONObjectBody>().get()
-        val name = body.get("name").toString()
-        val type = body.get("type").toString()
-        val url = body.get("url").toString()
-        val filePath = body.get("filePath").toString()
-        val content = body.get("content").toString()
+        val name = body.optString("name", "")
+        val type = body.optString("type", "url")
+        val url = body.optString("url", "")
+        val filePath = body.optString("filePath", "")
+        val content = body.optString("content", "")
 
         var newIptvSource: IptvSource? = null
 
@@ -164,13 +168,48 @@ object HttpServer : Loggable() {
         wrapResponse(response).send("success")
     }
 
+    private fun handleIptvSourceCheck(
+        request: AsyncHttpServerRequest,
+        response: AsyncHttpServerResponse,
+    ) {
+        val body = request.getBody<JSONObjectBody>().get()
+        val type = body.optString("type", "url")
+        val url = body.optString("url", "")
+        val filePath = body.optString("filePath", "")
+        val content = body.optString("content", "")
+        val ua = body.optString("ua", "").ifBlank { Configs.videoPlayerUserAgent }
+
+        CoroutineScope(Dispatchers.IO).launch {
+            try {
+                val report = IptvSourceChecker.check(
+                    type = type,
+                    url = url,
+                    filePath = filePath,
+                    content = content,
+                    userAgent = ua,
+                )
+                wrapResponse(response).apply {
+                    setContentType("application/json")
+                    send(Json.encodeToString(report))
+                }
+            } catch (ex: Exception) {
+                log.e("订阅源测速失败: ${ex.message}", ex)
+                wrapResponse(response).apply {
+                    code(500)
+                    setContentType("application/json")
+                    send("""{"error":"${ex.message?.replace("\"", "'") ?: "测速失败"}"}""")
+                }
+            }
+        }
+    }
+
     private fun handleEpgSourcePush(
         request: AsyncHttpServerRequest,
         response: AsyncHttpServerResponse,
     ) {
         val body = request.getBody<JSONObjectBody>().get()
-        val name = body.get("name").toString()
-        val url = body.get("url").toString()
+        val name = body.optString("name", "")
+        val url = body.optString("url", "")
 
         EpgSource(name, url).let {
             Configs.epgSourceList = EpgSourceList(Configs.epgSourceList + it)
@@ -185,7 +224,7 @@ object HttpServer : Loggable() {
         response: AsyncHttpServerResponse,
     ) {
         val body = request.getBody<JSONObjectBody>().get()
-        val ua = body.get("ua").toString()
+        val ua = body.optString("ua", "")
 
         Configs.videoPlayerUserAgent = ua
 
@@ -328,6 +367,29 @@ object HttpServer : Loggable() {
         }
 
         wrapResponse(response).send("success")
+    }
+
+    fun getAllLocalIpAddresses(): List<String> {
+        val ips = mutableListOf<String>()
+        try {
+            val en = NetworkInterface.getNetworkInterfaces()
+            while (en.hasMoreElements()) {
+                val intf = en.nextElement()
+                val enumIpAddr = intf.inetAddresses
+                while (enumIpAddr.hasMoreElements()) {
+                    val inetAddress = enumIpAddr.nextElement()
+                    if (!inetAddress.isLoopbackAddress && inetAddress is Inet4Address) {
+                        val ip = inetAddress.hostAddress ?: continue
+                        if (!ip.endsWith(".0") && ip !in ips) {
+                            ips.add(ip)
+                        }
+                    }
+                }
+            }
+        } catch (ex: SocketException) {
+            log.e("IP Address: ${ex.message}", ex)
+        }
+        return ips
     }
 
     private fun getLocalIpAddress(): String {

@@ -13,7 +13,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.SyncAlt
 import androidx.compose.runtime.Composable
@@ -30,9 +33,11 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -93,7 +98,15 @@ fun QuickOpScreen(
             .captureBackKey { onClose() }
             .pointerInput(Unit) { detectTapGestures { onClose() } }
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background.copy(alpha = 0.5f)),
+            .background(
+                Brush.verticalGradient(
+                    0.0f to Color.Black.copy(alpha = 0.45f),
+                    0.22f to Color.Transparent,
+                    0.48f to Color.Black.copy(alpha = 0.15f),
+                    0.78f to Color.Black.copy(alpha = 0.72f),
+                    1.0f to Color.Black.copy(alpha = 0.90f),
+                )
+            ),
     ) {
         QuickOpScreenTop(
             channelNumberProvider = {
@@ -131,15 +144,9 @@ private fun QuickOpScreenTop(
         modifier = modifier
             .fillMaxWidth()
             .padding(childPadding.paddingValues),
-        horizontalArrangement = Arrangement.SpaceBetween,
+        horizontalArrangement = Arrangement.End,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        CompositionLocalProvider(
-            LocalTextStyle provides MaterialTheme.typography.titleLarge
-        ) {
-            QuickOpScreeIptvSource()
-        }
-
         Row(
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -197,22 +204,35 @@ fun QuickOpScreeIptvSource(
             )
             .alpha(alpha.value),
         colors = ClickableSurfaceDefaults.colors(
-            containerColor = Color.Transparent,
-            focusedContainerColor = Color.Transparent,
+            containerColor = Color.Black.copy(alpha = 0.35f),
+            focusedContainerColor = Color.White.copy(alpha = 0.2f),
         ),
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
-        shape = ClickableSurfaceDefaults.shape(RectangleShape),
+        shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(50)),
         onClick = {
             popupManager.push(focusRequester, true)
             isIptvSourceScreenVisible = true
         },
     ) {
         Row(
+            modifier = Modifier
+                .widthIn(max = 220.dp)
+                .padding(horizontal = 12.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Text(currentIptvSource.name)
-            if (isFocused) Icon(Icons.Default.SyncAlt, contentDescription = null)
+            Text(
+                text = currentIptvSource.name,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                color = Color.White.copy(alpha = if (isFocused) 1f else 0.75f),
+            )
+            Icon(
+                Icons.Default.SyncAlt,
+                contentDescription = null,
+                modifier = Modifier.size(16.dp),
+                tint = Color.White.copy(alpha = if (isFocused) 1f else 0.7f),
+            )
         }
     }
 
@@ -270,18 +290,34 @@ private fun QuickOpScreenBottom(
                 .padding(bottom = childPadding.bottom),
             verticalArrangement = Arrangement.spacedBy(20.dp),
         ) {
-            ChannelInfo(
-                modifier = Modifier.padding(start = childPadding.start, end = childPadding.end),
-                channelProvider = currentChannelProvider,
-                channelUrlIdxProvider = currentChannelUrlIdxProvider,
-                recentEpgProgrammeProvider = {
-                    epgListProvider().recentProgramme(currentChannelProvider())
-                },
-                isInTimeShiftProvider = isInTimeShiftProvider,
-                currentPlaybackEpgProgrammeProvider = currentPlaybackEpgProgrammeProvider,
-                videoPlayerMetadataProvider = videoPlayerMetadataProvider,
-                showChannelLogoProvider = showChannelLogoProvider,
-            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = childPadding.start, end = childPadding.end),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Bottom,
+            ) {
+                ChannelInfo(
+                    modifier = Modifier.weight(1f),
+                    channelProvider = currentChannelProvider,
+                    channelUrlIdxProvider = currentChannelUrlIdxProvider,
+                    recentEpgProgrammeProvider = {
+                        epgListProvider().recentProgramme(currentChannelProvider())
+                    },
+                    isInTimeShiftProvider = isInTimeShiftProvider,
+                    currentPlaybackEpgProgrammeProvider = currentPlaybackEpgProgrammeProvider,
+                    videoPlayerMetadataProvider = videoPlayerMetadataProvider,
+                    showChannelLogoProvider = showChannelLogoProvider,
+                )
+
+                Spacer(modifier = Modifier.width(12.dp))
+
+                CompositionLocalProvider(
+                    LocalTextStyle provides MaterialTheme.typography.labelMedium
+                ) {
+                    QuickOpScreeIptvSource()
+                }
+            }
 
             QuickOpBtnList(
                 onShowEpg = onShowEpg,

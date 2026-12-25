@@ -67,8 +67,9 @@ class Media3VideoPlayer(
             )
 
 
-        MediaCodecVideoRenderer.skipMultipleFramesOnSameVsync =
-            Configs.videoPlayerSkipMultipleFramesOnSameVSync
+        // 官方 Media3 1.4.0 不包含上游私有补丁字段 skipMultipleFramesOnSameVsync
+        // MediaCodecVideoRenderer.skipMultipleFramesOnSameVsync =
+        //     Configs.videoPlayerSkipMultipleFramesOnSameVSync
         return ExoPlayer
             .Builder(context)
             .setRenderersFactory(renderersFactory)

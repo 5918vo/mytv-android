@@ -126,8 +126,8 @@ private fun ChannelInfoTags(
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         val tagColors = TagDefaults.colors(
-            containerColor = MaterialTheme.colorScheme.inverseSurface.copy(0.8f),
-            contentColor = MaterialTheme.colorScheme.surface,
+            containerColor = androidx.compose.ui.graphics.Color.White.copy(alpha = 0.18f),
+            contentColor = androidx.compose.ui.graphics.Color.White.copy(alpha = 0.95f),
         )
 
         if (isInTimeShift) {

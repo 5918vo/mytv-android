@@ -1,8 +1,12 @@
 package top.yogiczy.mytv.tv.ui.screens.iptvsource
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -32,6 +36,8 @@ import top.yogiczy.mytv.tv.ui.screens.iptvsource.components.IptvSourceItem
 import top.yogiczy.mytv.tv.ui.screens.settings.components.SettingsCategoryPush
 import top.yogiczy.mytv.tv.ui.theme.MyTVTheme
 import top.yogiczy.mytv.tv.ui.tooling.PreviewWithLayoutGrids
+import top.yogiczy.mytv.tv.ui.utils.captureBackKey
+import top.yogiczy.mytv.tv.ui.utils.focusOnLaunched
 import top.yogiczy.mytv.tv.ui.utils.focusOnLaunchedSaveable
 import top.yogiczy.mytv.tv.ui.utils.handleKeyEvents
 import top.yogiczy.mytv.tv.ui.utils.ifElse
@@ -51,6 +57,7 @@ fun IptvSourceScreen(
     val currentIptvSourceIdx = iptvSourceList.indexOf(currentIptvSource)
 
     val focusManager = LocalFocusManager.current
+    var showPush by remember { mutableStateOf(false) }
 
     Drawer(
         position = DrawerPosition.Bottom,
@@ -87,10 +94,9 @@ fun IptvSourceScreen(
                 val popupManager = LocalPopupManager.current
                 val focusRequester = remember { FocusRequester() }
                 var isFocused by remember { mutableStateOf(false) }
-                var showPush by remember { mutableStateOf(false) }
 
                 ListItem(
-                    modifier = modifier
+                    modifier = Modifier
                         .focusRequester(focusRequester)
                         .onFocusChanged { isFocused = it.isFocused || it.hasFocus }
                         .handleKeyEvents(
@@ -107,10 +113,29 @@ fun IptvSourceScreen(
                         Text("添加自定义直播源")
                     },
                 )
+            }
+        }
+    }
 
-                SimplePopup(
-                    visibleProvider = { showPush },
-                    onDismissRequest = { showPush = false },
+    SimplePopup(
+        visibleProvider = { showPush },
+        onDismissRequest = { showPush = false },
+    ) {
+        Box(
+            modifier = Modifier
+                .captureBackKey { showPush = false }
+                .focusOnLaunched(),
+        ) {
+            Drawer(
+                position = DrawerPosition.Bottom,
+                onDismissRequest = { showPush = false },
+                header = { Text("扫码推送订阅源") },
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(260.dp)
+                        .padding(horizontal = 16.dp),
                 ) {
                     SettingsCategoryPush()
                 }

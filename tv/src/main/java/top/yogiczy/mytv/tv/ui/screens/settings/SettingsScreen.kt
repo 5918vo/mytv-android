@@ -35,11 +35,8 @@ fun SettingsScreen(
     val childPadding = rememberChildPadding()
     var currentCategory by remember { mutableStateOf(SettingsCategories.entries.first()) }
 
-    LaunchedEffect(Unit) {
-        while (true) {
-            delay(1000)
-            settingsViewModel.refresh()
-        }
+    LaunchedEffect(currentCategory) {
+        settingsViewModel.refresh()
     }
 
     Box(
@@ -51,10 +48,10 @@ fun SettingsScreen(
             .padding(start = childPadding.start, end = childPadding.end),
     ) {
         Row(
-            horizontalArrangement = Arrangement.spacedBy(52.dp),
+            horizontalArrangement = Arrangement.spacedBy(28.dp),
         ) {
             SettingsCategoryList(
-                modifier = Modifier.width(216.dp),
+                modifier = Modifier.width(180.dp),
                 currentCategoryProvider = { currentCategory },
                 onCategorySelected = { currentCategory = it },
             )
