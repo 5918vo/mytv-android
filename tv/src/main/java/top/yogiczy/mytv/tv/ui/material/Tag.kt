@@ -11,6 +11,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.TextUnitType
@@ -30,6 +31,7 @@ fun Tag(
     colors: TagColors = TagDefaults.colors(),
 ) {
     Box(
+        contentAlignment = Alignment.Center,
         modifier = modifier
             .ifElse(
                 size == TagSize.Default,
@@ -41,15 +43,17 @@ fun Tag(
                 Modifier.border(1.dp, colors.containerColor, MaterialTheme.shapes.medium),
                 Modifier.background(colors.containerColor, MaterialTheme.shapes.medium),
             )
-            .padding(horizontal = 8.dp, vertical = 2.dp),
+            .padding(horizontal = 8.dp),
     ) {
+        val baseStyle = when (size) {
+            TagSize.Default -> MaterialTheme.typography.labelSmall
+            TagSize.Large -> MaterialTheme.typography.labelLarge
+        }
         Text(
             text = text,
-            modifier = Modifier.align(Alignment.Center),
-            style = when (size) {
-                TagSize.Default -> MaterialTheme.typography.labelSmall
-                TagSize.Large -> MaterialTheme.typography.labelLarge
-            },
+            style = baseStyle.copy(
+                platformStyle = PlatformTextStyle(includeFontPadding = false),
+            ),
             lineHeight = TextUnit(12f, TextUnitType.Sp),
             color = colors.contentColor,
         )
