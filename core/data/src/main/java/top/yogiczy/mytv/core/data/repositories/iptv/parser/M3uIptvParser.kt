@@ -24,31 +24,43 @@ class M3uIptvParser : IptvParser {
         while (pos < len) {
             val lineEnd = findLineEnd(data, pos, len)
             if (isExtInfLine(data, pos, lineEnd)) {
-                val urlStart = nextLineStart(data, lineEnd, len)
-                if (urlStart < len) {
-                    val urlEnd = findLineEnd(data, urlStart, len)
-                    val url = data.substring(urlStart, urlEnd).trim()
-                    if (url.isNotEmpty()) {
-                        val line = data.substring(pos, lineEnd)
-                        val commaIdx = line.lastIndexOf(',')
-                        val name = if (commaIdx >= 0) line.substring(commaIdx + 1).trim() else ""
-                        val channelName = extractAttr(line, "tvg-name=\"") ?: name
-                        val groupName = extractAttr(line, "group-title=\"") ?: "其他"
-                        val logo = extractAttr(line, "tvg-logo=\"")
-
-                        val channelMap = groups.getOrPut(groupName) { LinkedHashMap() }
-                        val builder = channelMap.getOrPut(name) {
-                            ChannelBuilder(
-                                name = name,
-                                epgName = channelName,
-                                logo = logo,
-                            )
-                        }
-                        builder.urls.add(url)
-                        pos = nextLineStart(data, urlEnd, len)
+                var scanPos = nextLineStart(data, lineEnd, len)
+                var url: String? = null
+                while (scanPos < len) {
+                    val nextEnd = findLineEnd(data, scanPos, len)
+                    if (isExtInfLine(data, scanPos, nextEnd)) {
+                        // 遇到下一条 #EXTINF，说明上一条缺失 URL，回退并保留下一条解析
+                        break
+                    }
+                    val candidate = data.substring(scanPos, nextEnd).trim()
+                    scanPos = nextLineStart(data, nextEnd, len)
+                    if (candidate.isEmpty() || candidate.startsWith("#")) {
                         continue
                     }
+                    url = candidate
+                    break
                 }
+
+                if (url != null) {
+                    val line = data.substring(pos, lineEnd)
+                    val commaIdx = line.lastIndexOf(',')
+                    val name = if (commaIdx >= 0) line.substring(commaIdx + 1).trim() else ""
+                    val channelName = extractAttr(line, "tvg-name=\"") ?: name
+                    val groupName = extractAttr(line, "group-title=\"") ?: "其他"
+                    val logo = extractAttr(line, "tvg-logo=\"")
+
+                    val channelMap = groups.getOrPut(groupName) { LinkedHashMap() }
+                    val builder = channelMap.getOrPut(name) {
+                        ChannelBuilder(
+                            name = name,
+                            epgName = channelName,
+                            logo = logo,
+                        )
+                    }
+                    builder.urls.add(url)
+                }
+                pos = scanPos
+                continue
             }
             pos = nextLineStart(data, lineEnd, len)
         }

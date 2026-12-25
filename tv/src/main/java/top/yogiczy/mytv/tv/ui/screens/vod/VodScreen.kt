@@ -68,6 +68,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
@@ -83,6 +84,7 @@ import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
 import coil.compose.AsyncImage
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import top.yogiczy.mytv.core.data.entities.vod.VodCategory
@@ -154,6 +156,8 @@ fun VodScreen(
     var historyList by remember { mutableStateOf(Configs.vodHistoryList) }
     var favoriteList by remember { mutableStateOf(Configs.vodFavoriteList) }
     var sourceList by remember { mutableStateOf(Configs.vodSourceList) }
+    var loadJob by remember { mutableStateOf<Job?>(null) }
+    var listJob by remember { mutableStateOf<Job?>(null) }
 
     suspend fun loadCategoryItems(site: VodSite, typeId: String, page: Int = 1, append: Boolean = false) {
         if (append) isLoadingMore = true else isLoading = true
@@ -200,7 +204,9 @@ fun VodScreen(
         sourceList = (listOf(targetUrl) + Configs.vodSourceList).distinct().take(10)
         Configs.vodSourceList = sourceList
 
-        coroutineScope.launch {
+        loadJob?.cancel()
+        listJob?.cancel()
+        loadJob = coroutineScope.launch {
             isLoading = true
             errorMessage = null
             vodConfig = null
@@ -416,7 +422,8 @@ fun VodScreen(
                             onClick = {
                                 if (selectedSiteIdx != idx) {
                                     selectedSiteIdx = idx
-                                    coroutineScope.launch { loadSiteHome(site) }
+                                    listJob?.cancel()
+                                    listJob = coroutineScope.launch { loadSiteHome(site) }
                                 }
                             },
                         )
@@ -434,7 +441,8 @@ fun VodScreen(
                             onClick = {
                                 if (selectedCategoryId != cat.id) {
                                     selectedCategoryId = cat.id
-                                    coroutineScope.launch {
+                                    listJob?.cancel()
+                                    listJob = coroutineScope.launch {
                                         loadCategoryItems(currentSite, cat.id, page = 1, append = false)
                                     }
                                 }
@@ -509,7 +517,8 @@ fun VodScreen(
                                             label = if (isLoadingMore) "正在加载第 ${currentPage + 1} 页…" else "加载更多（第 $currentPage 页）",
                                             onClick = {
                                                 if (!isLoadingMore) {
-                                                    coroutineScope.launch {
+                                                    listJob?.cancel()
+                                                    listJob = coroutineScope.launch {
                                                         loadCategoryItems(
                                                             currentSite,
                                                             selectedCategoryId,
@@ -1304,6 +1313,7 @@ private fun VodPlayerOverlay(
     var skipIntroSec by remember { mutableIntStateOf(Configs.vodSkipIntroSec) }
     var skipOutroSec by remember { mutableIntStateOf(Configs.vodSkipOutroSec) }
     var showControlsDrawer by remember { mutableStateOf(false) }
+    var playerError by remember { mutableStateOf<String?>(null) }
 
     val episode: VodEpisode = playback.line.episodes[currentIdx]
 
@@ -1313,7 +1323,9 @@ private fun VodPlayerOverlay(
         }
     }
 
-    fun saveProgress() {
+    fun saveProgress(idx: Int = currentIdx) {
+        val safeIdx = idx.coerceIn(0, playback.line.episodes.lastIndex)
+        val epName = playback.line.episodes[safeIdx].name
         val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
         val dur = exoPlayer.duration.coerceAtLeast(0L)
         Configs.upsertVodHistory(
@@ -1325,8 +1337,8 @@ private fun VodPlayerOverlay(
                 vodName = playback.detail.name,
                 vodPic = playback.detail.pic,
                 lineName = playback.line.name,
-                episodeIdx = currentIdx,
-                episodeName = episode.name,
+                episodeIdx = safeIdx,
+                episodeName = epName,
                 positionMs = pos,
                 durationMs = dur,
             )
@@ -1338,6 +1350,7 @@ private fun VodPlayerOverlay(
         val listener = object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (playbackState == Player.STATE_READY) {
+                    playerError = null
                     val target = if (pendingSeekMs > 0L) {
                         pendingSeekMs
                     } else if (skipIntroSec > 0) {
@@ -1352,6 +1365,10 @@ private fun VodPlayerOverlay(
                     currentIdx++
                 }
             }
+
+            override fun onPlayerError(error: PlaybackException) {
+                playerError = error.localizedMessage ?: "播放失败（${error.errorCodeName}）"
+            }
         }
         exoPlayer.addListener(listener)
         onDispose {
@@ -1362,6 +1379,9 @@ private fun VodPlayerOverlay(
     }
 
     LaunchedEffect(episode.url) {
+        playerError = null
+        currentPosMs = pendingSeekMs
+        durationMs = 0L
         exoPlayer.setMediaItem(MediaItem.fromUri(episode.url))
         exoPlayer.setPlaybackSpeed(playbackSpeed)
         exoPlayer.prepare()
@@ -1437,6 +1457,35 @@ private fun VodPlayerOverlay(
                 }
             },
         )
+
+        if (playerError != null) {
+            Column(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Color.Black.copy(alpha = 0.78f))
+                    .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(14.dp))
+                    .padding(horizontal = 24.dp, vertical = 18.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = "播放失败",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = Color.White,
+                )
+                Text(
+                    text = playerError.orEmpty(),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color.White.copy(alpha = 0.75f),
+                )
+                Text(
+                    text = "可按 ▲ 切换剧集，或按 返回 退出",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.White.copy(alpha = 0.55f),
+                )
+            }
+        }
 
         // 顶部标题栏
         Row(

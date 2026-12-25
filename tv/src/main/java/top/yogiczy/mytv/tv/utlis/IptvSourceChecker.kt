@@ -243,7 +243,7 @@ object IptvSourceChecker {
         if (groupName.isNotBlank()) {
             sb.append(" group-title=\"").append(escapeAttr(groupName)).append('"')
         }
-        sb.append(',').append(channel.name).append('\n')
+        sb.append(',').append(escapeAttr(channel.name)).append('\n')
     }
 
     private fun escapeAttr(value: String): String =

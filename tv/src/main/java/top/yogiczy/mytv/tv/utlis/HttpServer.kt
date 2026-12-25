@@ -13,6 +13,7 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import org.json.JSONObject
 import top.yogiczy.mytv.core.data.entities.epg.EpgProgrammeReserveList
 import top.yogiczy.mytv.core.data.entities.epgsource.EpgSource
 import top.yogiczy.mytv.core.data.entities.epgsource.EpgSourceList
@@ -202,7 +203,7 @@ object HttpServer : Loggable() {
                 wrapResponse(response).apply {
                     code(500)
                     setContentType("application/json")
-                    send("""{"error":"${ex.message?.replace("\"", "'") ?: "测速失败"}"}""")
+                    send(JSONObject().put("error", ex.message ?: "测速失败").toString())
                 }
             }
         }
@@ -228,12 +229,18 @@ object HttpServer : Loggable() {
         request: AsyncHttpServerRequest,
         response: AsyncHttpServerResponse,
     ) {
-        val body = request.getBody<JSONObjectBody>().get()
-        val url = body.optString("url", "").trim()
-        if (url.isNotEmpty()) {
-            Configs.vodSourceUrl = url
-            Configs.vodSourceList = (listOf(url) + Configs.vodSourceList).distinct().take(10)
+        val body = request.getBody<JSONObjectBody>()?.get()
+        val url = body?.optString("url", "")?.trim().orEmpty()
+        if (url.isEmpty() || !url.startsWith("http", ignoreCase = true)) {
+            wrapResponse(response).apply {
+                code(400)
+                setContentType("application/json")
+                send(JSONObject().put("error", "点播订阅地址须以 http:// 或 https:// 开头").toString())
+            }
+            return
         }
+        Configs.vodSourceUrl = url
+        Configs.vodSourceList = (listOf(url) + Configs.vodSourceList).distinct().take(10)
         wrapResponse(response).send("success")
     }
 

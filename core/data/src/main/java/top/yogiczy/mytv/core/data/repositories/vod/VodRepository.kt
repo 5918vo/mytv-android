@@ -10,12 +10,11 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import top.yogiczy.mytv.core.data.entities.vod.VodCategory
@@ -62,13 +61,14 @@ object VodRepository {
         val decoded = decodeTvboxPayload(raw)
         val cleaned = stripJsonComments(decoded)
         val root = try {
-            json.parseToJsonElement(cleaned).jsonObject
+            json.parseToJsonElement(cleaned) as? JsonObject
+                ?: throw IOException("配置不是 JSON 对象")
         } catch (ex: Exception) {
             throw IOException("配置不是有效 JSON（可能返回了网页、加密内容或网关错误）")
         }
 
         // 情况 0：TVBox 多仓配置（含 urls 数组）
-        val urlsArray = root["urls"]?.jsonArray
+        val urlsArray = root["urls"].asArrayOrNull()
         if (urlsArray != null && urlsArray.isNotEmpty() && !root.containsKey("sites")) {
             val repos = buildList {
                 for (el in urlsArray) {
@@ -101,19 +101,19 @@ object VodRepository {
         }
 
         // 情况 B：TVBox 配置 JSON（含 sites / lives 字段）
-        val sitesArray = root["sites"]?.jsonArray ?: JsonArray(emptyList())
-        val livesArray = root["lives"]?.jsonArray ?: JsonArray(emptyList())
+        val sitesArray = root["sites"].asArrayOrNull() ?: JsonArray(emptyList())
+        val livesArray = root["lives"].asArrayOrNull() ?: JsonArray(emptyList())
 
         val directSites = mutableListOf<VodSite>()
         var skippedSpiderCount = 0
 
         for (element in sitesArray) {
             val obj = element as? JsonObject ?: continue
-            val type = obj["type"]?.jsonPrimitive?.intOrNull ?: continue
-            val api = obj["api"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
-            val name = obj["name"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
-            val key = obj["key"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty().ifEmpty { name }
-            val searchable = (obj["searchable"]?.jsonPrimitive?.intOrNull ?: 1) != 0
+            val type = obj.intOrNull("type") ?: continue
+            val api = obj.str("api")
+            val name = obj.str("name")
+            val key = obj.str("key").ifEmpty { name }
+            val searchable = (obj.intOrNull("searchable") ?: 1) != 0
 
             if ((type == 1 || type == 0) && api.startsWith("http", ignoreCase = true)) {
                 directSites.add(
@@ -159,8 +159,8 @@ object VodRepository {
         val root = fetchJsonObject(appendQuery(site.api, query))
         VodPageResult(
             items = parseVodItems(root),
-            page = root["page"]?.jsonPrimitive?.intOrNull ?: page,
-            pageCount = root["pagecount"]?.jsonPrimitive?.intOrNull ?: 1,
+            page = root.intOrNull("page") ?: page,
+            pageCount = root.intOrNull("pagecount") ?: 1,
         )
     }
 
@@ -173,8 +173,8 @@ object VodRepository {
         val root = fetchJsonObject(url)
         VodPageResult(
             items = parseVodItems(root),
-            page = root["page"]?.jsonPrimitive?.intOrNull ?: page,
-            pageCount = root["pagecount"]?.jsonPrimitive?.intOrNull ?: 1,
+            page = root.intOrNull("page") ?: page,
+            pageCount = root.intOrNull("pagecount") ?: 1,
         )
     }
 
@@ -203,8 +203,8 @@ object VodRepository {
     suspend fun fetchDetail(site: VodSite, vodId: String): Result<VodDetail> = runCatching {
         val url = appendQuery(site.api, "ac=detail&ids=${encode(vodId)}")
         val root = fetchJsonObject(url)
-        val list = root["list"]?.jsonArray ?: throw IOException("详情数据为空")
-        val obj = list.firstOrNull()?.jsonObject ?: throw IOException("未找到该影片详情")
+        val list = root["list"].asArrayOrNull() ?: throw IOException("详情数据为空")
+        val obj = list.firstOrNull().asObjectOrNull() ?: throw IOException("未找到该影片详情")
 
         VodDetail(
             id = obj.str("vod_id").ifEmpty { vodId },
@@ -225,7 +225,7 @@ object VodRepository {
     }
 
     private fun parseCategories(root: JsonObject): List<VodCategory> {
-        val arr = root["class"]?.jsonArray ?: return emptyList()
+        val arr = root["class"].asArrayOrNull() ?: return emptyList()
         return buildList {
             for (el in arr) {
                 val obj = el as? JsonObject ?: continue
@@ -239,7 +239,7 @@ object VodRepository {
     }
 
     private fun parseVodItems(root: JsonObject): List<VodItem> {
-        val arr = root["list"]?.jsonArray ?: return emptyList()
+        val arr = root["list"].asArrayOrNull() ?: return emptyList()
         return buildList {
             for (el in arr) {
                 val obj = el as? JsonObject ?: continue
@@ -292,7 +292,14 @@ object VodRepository {
 
     private suspend fun fetchJsonObject(url: String): JsonObject {
         val raw = fetchText(url)
-        return json.parseToJsonElement(raw).jsonObject
+        return try {
+            json.parseToJsonElement(raw) as? JsonObject
+                ?: throw IOException("接口返回格式异常（非 JSON 对象）")
+        } catch (ex: IOException) {
+            throw ex
+        } catch (_: Exception) {
+            throw IOException("接口返回不是有效 JSON")
+        }
     }
 
     private suspend fun fetchText(url: String): String = withContext(Dispatchers.IO) {
@@ -316,8 +323,15 @@ object VodRepository {
 
     private fun encode(value: String): String = URLEncoder.encode(value, "UTF-8")
 
+    private fun JsonElement?.asObjectOrNull(): JsonObject? = this as? JsonObject
+
+    private fun JsonElement?.asArrayOrNull(): JsonArray? = this as? JsonArray
+
     private fun JsonObject.str(key: String): String =
-        this[key]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+        (this[key] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+
+    private fun JsonObject.intOrNull(key: String): Int? =
+        (this[key] as? JsonPrimitive)?.intOrNull
 
     /**
      * 兼容 TVBox 常见的 `任意前缀**<Base64>` 包装格式。

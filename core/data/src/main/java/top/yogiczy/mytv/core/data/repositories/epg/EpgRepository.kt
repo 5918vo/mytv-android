@@ -196,7 +196,7 @@ class EpgRepository(
                         val sign = if (ch == '+') 1L else -1L
                         val tzHour = parseDigits(raw, pos + 1, 2)
                         val tzMin = parseDigits(raw, pos + 3, 2)
-                        if (tzHour >= 0 && tzMin >= 0) {
+                        if (tzHour in 0..23 && tzMin in 0..59) {
                             sign * (tzHour * 3_600L + tzMin * 60L)
                         } else {
                             0L
