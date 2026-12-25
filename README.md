@@ -31,9 +31,43 @@
 
 ### 自定义设置
 
-- 访问以下网址：`http://<设备IP>:10481`
-- 打开应用设置界面，移到最后一项
-- 支持自定义订阅源、自定义节目单、缓存时间等等
+- 打开应用设置界面，**第一项即为「推送」**（左右分栏显示二维码、当前直播源/频道数、节目单状态与可选本机 IP）
+- 手机扫码或浏览器访问：`http://<设备IP>:10481`
+- 支持自定义订阅源（含 **解析测速、死链过滤、按延迟排序推送**）、自定义节目单、播放器 UA 及日志查看
+
+## 本 Fork 增强（`next` 分支）
+
+基于 [yaoxieyoulei/mytv-android](https://github.com/yaoxieyoulei/mytv-android) 的 `next` 分支（`tv2.2.7`）进行二次开发：
+
+### 1. `:10481` 网页端解析测速与死链过滤
+- 新增 TV 本机接口 `POST /api/iptv-source/check`，直接复用 `:core:data` 的 `IptvParser` 在电视真实网络环境（含 IPv6 / 内网）下 10 并发探测，无浏览器 CORS 限制
+- 非 HTTP/HTTPS 线路（如 `rtsp://`、`udp://`）自动跳过，避免误删有效源
+- 网页端新增 **「解析测速」** 按钮、分组/频道可用数与延迟统计、按分组展开预览，以及 **「过滤死链并推送（按延迟排序）」** 一键生成 `#EXTM3U` 推送至电视
+
+### 2. 拟态液态玻璃 UI 重构（全 Android 版本兼容）
+- **零开销拟态液态玻璃**：使用 Compose 渐变填充与镜面高光细边框（`LiquidGlass.kt`），无需 AGSL/实时模糊即可在 `SurfaceView` 视频层上丝滑运行（已在 `tcl_mt5879_cn` / Android 11 / Mali-G52 实机验证）
+- **选台界面（`ChannelScreen`）**：重构为顶部横向分组胶囊 Tab（含收藏与频道计数，选中加粗）+ 下方单组大卡片横滑流，彻底消除上下滚动裁切残影
+- **频道卡片（`ChannelItem`）**：统一文字垂直居中、新增正在播放状态小圆点、右侧淡色频道号、带底轨圆角 EPG 进度条、修复聚焦白底白字对比度
+- **播放快捷层（`QuickOpScreen`）**：清空左上角台标区域，底部改用纵向渐变黑遮罩（Scrim），快捷按钮增加图标与玻璃圆角，技术标签改为柔和半透明深底白字
+- **共用抽屉（`Drawer.kt`）**：升级为统一拟态液态玻璃风格，自动应用于多线路、节目单、订阅源切换、播放控制、显示模式等全部 9 个弹窗
+- **设置页（`SettingsScreen`）**：将高频项（「推送」「直播源」「节目单」「播放器」）前置，收窄侧栏宽度，移除每秒无条件轮询，改为进入页面或切换分类时刷新
+
+### 3. Bug 修复
+- 修复 `IptvSourceScreen` / `EpgSourceScreen` 中点击「添加自定义直播源 / 节目单」时二维码弹窗裸露叠层且无法按返回键关闭的上游问题
+- 修复 `EpgSourceScreen` 焦点保存 key 误传 `iptvSourceList` 的笔误及 `ListItem` 误用外层 `modifier`
+- 修复 `HttpServer.kt` 中 8 处不安全的 `body.get()` 调用（改用 `optString` 防止缺字段抛异常）
+- 修复 `SettingsViewModel.kt` 中 4 项播放器设置初始化写死默认值与 `refresh()` 漏刷新问题
+- 修复 `Media3VideoPlayer.kt` 在标准 Maven Media3 `1.4.0` 下引用上游私有补丁字段 `skipMultipleFramesOnSameVsync` 导致的编译失败
+
+### 本地编译与安装
+
+需要 **JDK 17** 与 **Android SDK**：
+
+```powershell
+.\gradlew.bat :tv:assembleDebug --no-daemon
+adb connect <电视IP>:5555
+adb -s <电视IP>:5555 install -r tv\build\outputs\apk\debug\mytv-android-tv-2.2.7-all-sdk21.apk
+```
 
 ### 自定义订阅源
 
