@@ -1,10 +1,13 @@
 package top.yogiczy.mytv.tv.ui.screens.settings.components
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -13,23 +16,26 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Icon
 import androidx.tv.material3.ListItem
 import androidx.tv.material3.ListItemDefaults
-import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import top.yogiczy.mytv.tv.ui.rememberChildPadding
 import top.yogiczy.mytv.tv.ui.screens.settings.LocalSettings
 import top.yogiczy.mytv.tv.ui.screens.settings.SettingsCategories
 import top.yogiczy.mytv.tv.ui.theme.MyTVTheme
+import top.yogiczy.mytv.tv.ui.utils.LiquidGlass
 import top.yogiczy.mytv.tv.ui.utils.focusOnLaunchedSaveable
 import top.yogiczy.mytv.tv.ui.utils.handleKeyEvents
 import top.yogiczy.mytv.tv.ui.utils.ifElse
@@ -78,16 +84,36 @@ private fun SettingsCategoryItem(
     val focusRequester = remember { FocusRequester() }
     var isFocused by remember { mutableStateOf(false) }
 
+    val isSelected = isSelectedProvider()
+    val itemShape = remember { RoundedCornerShape(14.dp) }
+
     ListItem(
+        shape = ListItemDefaults.shape(shape = itemShape),
         colors = ListItemDefaults.colors(
-            selectedContainerColor = MaterialTheme.colorScheme.inverseSurface.copy(0.1f),
-            selectedContentColor = MaterialTheme.colorScheme.onSurface,
+            containerColor = Color.Transparent,
+            contentColor = Color.White.copy(alpha = 0.85f),
+            selectedContainerColor = Color.Transparent,
+            selectedContentColor = Color.White,
+            focusedContainerColor = Color.White.copy(alpha = 0.94f),
+            focusedContentColor = Color.Black,
         ),
-        selected = isSelectedProvider(),
+        selected = isSelected,
         onClick = { },
         leadingContent = { Icon(icon, title) },
-        headlineContent = { Text(text = title) },
+        headlineContent = {
+            Text(
+                text = title,
+                fontWeight = if (isSelected || isFocused) FontWeight.SemiBold else FontWeight.Normal,
+            )
+        },
         modifier = modifier
+            .clip(itemShape)
+            .ifElse(
+                !isFocused,
+                Modifier
+                    .background(LiquidGlass.fillBrush(selected = isSelected), itemShape)
+                    .border(LiquidGlass.borderStroke(width = 1.dp, selected = isSelected), itemShape),
+            )
             .focusRequester(focusRequester)
             .onFocusChanged {
                 isFocused = it.isFocused || it.hasFocus
