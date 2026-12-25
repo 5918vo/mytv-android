@@ -7,6 +7,7 @@ import top.yogiczy.mytv.core.data.entities.epgsource.EpgSource
 import top.yogiczy.mytv.core.data.entities.epgsource.EpgSourceList
 import top.yogiczy.mytv.core.data.entities.iptvsource.IptvSource
 import top.yogiczy.mytv.core.data.entities.iptvsource.IptvSourceList
+import top.yogiczy.mytv.core.data.entities.vod.VodHistoryItem
 import top.yogiczy.mytv.core.data.utils.Constants
 import top.yogiczy.mytv.core.data.utils.SP
 import top.yogiczy.mytv.tv.ui.screens.videoplayer.VideoPlayerDisplayMode
@@ -39,6 +40,12 @@ object Configs {
         /** ==================== 点播 ==================== */
         /** 点播订阅地址（TVBox JSON 或苹果 CMS JSON） */
         VOD_SOURCE_URL,
+
+        /** 历史点播订阅地址列表 */
+        VOD_SOURCE_LIST,
+
+        /** 点播观看历史与断点续播记录 */
+        VOD_HISTORY_LIST,
 
         /** ==================== 直播源 ==================== */
         /** 上一次频道序号 */
@@ -191,6 +198,38 @@ object Configs {
     var vodSourceUrl: String
         get() = SP.getString(KEY.VOD_SOURCE_URL.name, Constants.DEFAULT_VOD_SOURCE_URL)
         set(value) = SP.putString(KEY.VOD_SOURCE_URL.name, value)
+
+    /** 历史点播订阅地址列表 */
+    var vodSourceList: List<String>
+        get() = runCatching {
+            val raw = SP.getString(KEY.VOD_SOURCE_LIST.name, "")
+            if (raw.isBlank()) listOf(Constants.DEFAULT_VOD_SOURCE_URL)
+            else Json.decodeFromString<List<String>>(raw)
+        }.getOrDefault(listOf(Constants.DEFAULT_VOD_SOURCE_URL))
+        set(value) = SP.putString(KEY.VOD_SOURCE_LIST.name, Json.encodeToString(value.distinct()))
+
+    /** 点播观看历史（最多保留 30 条） */
+    var vodHistoryList: List<VodHistoryItem>
+        get() = runCatching {
+            val raw = SP.getString(KEY.VOD_HISTORY_LIST.name, "")
+            if (raw.isBlank()) emptyList()
+            else Json.decodeFromString<List<VodHistoryItem>>(raw)
+        }.getOrDefault(emptyList())
+        set(value) = SP.putString(
+            KEY.VOD_HISTORY_LIST.name,
+            Json.encodeToString(value.take(30)),
+        )
+
+    fun upsertVodHistory(item: VodHistoryItem) {
+        val updated = buildList {
+            add(item.copy(updatedAt = System.currentTimeMillis()))
+            for (existing in vodHistoryList) {
+                if (existing.siteApi == item.siteApi && existing.vodId == item.vodId) continue
+                add(existing)
+            }
+        }
+        vodHistoryList = updated
+    }
 
     /** ==================== 直播源 ==================== */
     /** 上一次直播源序号 */

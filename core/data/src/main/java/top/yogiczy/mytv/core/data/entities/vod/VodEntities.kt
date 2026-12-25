@@ -75,3 +75,21 @@ data class VodPageResult(
     val page: Int,
     val pageCount: Int,
 )
+
+@Serializable
+@Immutable
+data class VodHistoryItem(
+    val siteKey: String = "",
+    val siteName: String = "",
+    val siteApi: String = "",
+    val vodId: String = "",
+    val vodName: String = "",
+    val vodPic: String = "",
+    val lineName: String = "",
+    val episodeIdx: Int = 0,
+    val episodeName: String = "",
+    val positionMs: Long = 0L,
+    val durationMs: Long = 0L,
+    val updatedAt: Long = System.currentTimeMillis(),
+)
+

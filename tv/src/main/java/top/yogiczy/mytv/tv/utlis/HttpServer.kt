@@ -232,6 +232,7 @@ object HttpServer : Loggable() {
         val url = body.optString("url", "").trim()
         if (url.isNotEmpty()) {
             Configs.vodSourceUrl = url
+            Configs.vodSourceList = (listOf(url) + Configs.vodSourceList).distinct().take(10)
         }
         wrapResponse(response).send("success")
     }
