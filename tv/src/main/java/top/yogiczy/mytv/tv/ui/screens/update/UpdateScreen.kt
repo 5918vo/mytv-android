@@ -3,6 +3,7 @@ package top.yogiczy.mytv.tv.ui.screens.update
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInfo
+import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -83,13 +84,20 @@ fun UpdateScreen(
                 ApkInstaller.installApk(context, latestFile.path)
             } else {
                 try {
-                    val intent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES)
+                    val intent = Intent(
+                        Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        Uri.parse("package:${context.packageName}"),
+                    )
                     launcher.launch(intent)
                 } catch (_: Exception) {
-                    Snackbar.show(
-                        "无法找到相应的设置项，请手动启用未知来源安装权限。",
-                        type = SnackbarType.ERROR,
-                    )
+                    try {
+                        launcher.launch(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES))
+                    } catch (_: Exception) {
+                        Snackbar.show(
+                            "无法找到相应的设置项，请手动启用未知来源安装权限。",
+                            type = SnackbarType.ERROR,
+                        )
+                    }
                 }
             }
         }
