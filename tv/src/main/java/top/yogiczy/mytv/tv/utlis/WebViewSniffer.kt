@@ -3,6 +3,8 @@ package top.yogiczy.mytv.tv.utlis
 import android.annotation.SuppressLint
 import android.content.Context
 import android.net.http.SslError
+import android.os.Handler
+import android.os.Looper
 import android.webkit.CookieManager
 import android.webkit.SslErrorHandler
 import android.webkit.WebResourceRequest
@@ -15,13 +17,16 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import top.yogiczy.mytv.core.data.entities.vod.VodPlayResult
+import java.io.ByteArrayInputStream
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.resume
 
 /**
  * 隐藏 WebView 播放地址嗅探器。
  *
- * 用于处理 TVBox `type=3` 爬虫返回的 `parse=1` 网页地址：
- * 在后台加载目标页并拦截首个真实视频流请求（`.m3u8` / `.mp4` / `.flv` / `.mkv`），
+ * 用于处理 TVBox `type=3` 爬虫或 `parse=1` 网页解析返回的地址：
+ * 在后台加载目标页，屏蔽广告域名与非必要静态资源，按需执行 `clickJs`，
+ * 拦截首个真实视频流请求（`.m3u8` / `.mp4` / `.flv` / `.mkv` / `.webm`），
  * 同时附带 `User-Agent` / `Referer` / `Cookie` 返回给 ExoPlayer。
  */
 object WebViewSniffer {
@@ -30,26 +35,51 @@ object WebViewSniffer {
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36"
 
     private val videoExtensions = listOf(".m3u8", ".mp4", ".flv", ".mkv", ".webm")
-    private val ignoredExtensions = listOf(
-        ".js", ".css", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".ico", ".woff", ".woff2", ".ttf",
+    private val blockedAssetExtensions = listOf(
+        ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".ico", ".woff", ".woff2", ".ttf", ".css",
     )
+    private val ignoredVideoExtensions = blockedAssetExtensions + ".js"
 
     suspend fun sniff(
         context: Context,
         pageUrl: String,
         initialHeaders: Map<String, String> = emptyMap(),
+        ads: List<String> = emptyList(),
+        clickJs: String = "",
         timeoutMs: Long = DEFAULT_TIMEOUT_MS,
     ): VodPlayResult? = withTimeoutOrNull(timeoutMs) {
         withContext(Dispatchers.Main) {
             suspendCancellableCoroutine { cont ->
-                var finished = false
-                val webView = WebView(context.applicationContext)
+                val finished = AtomicBoolean(false)
+                val cleanedUp = AtomicBoolean(false)
+                val mainHandler = Handler(Looper.getMainLooper())
+                val normalizedAds = ads.mapNotNull { entry ->
+                    entry.trim().lowercase().removePrefix("*.").takeIf { it.isNotEmpty() }
+                }
+
+                val webView = try {
+                    WebView(context.applicationContext)
+                } catch (_: Throwable) {
+                    if (cont.isActive) cont.resume(null)
+                    return@suspendCancellableCoroutine
+                }
 
                 fun cleanup() {
-                    runCatching {
-                        webView.stopLoading()
-                        webView.loadUrl("about:blank")
-                        webView.destroy()
+                    if (!cleanedUp.compareAndSet(false, true)) return
+                    val destroyAction = Runnable {
+                        runCatching {
+                            webView.webViewClient = WebViewClient()
+                            webView.stopLoading()
+                            webView.loadUrl("about:blank")
+                            webView.clearHistory()
+                            webView.removeAllViews()
+                            webView.destroy()
+                        }
+                    }
+                    if (Looper.myLooper() == Looper.getMainLooper()) {
+                        destroyAction.run()
+                    } else {
+                        mainHandler.post(destroyAction)
                     }
                 }
 
@@ -71,27 +101,54 @@ object WebViewSniffer {
                         view: WebView?,
                         request: WebResourceRequest?,
                     ): WebResourceResponse? {
+                        if (finished.get()) return emptyResponse()
+
                         val reqUrl = request?.url?.toString()?.trim().orEmpty()
-                        if (!finished && reqUrl.startsWith("http", ignoreCase = true) && isLikelyVideoUrl(reqUrl)) {
-                            finished = true
-                            val headers = LinkedHashMap<String, String>()
-                            request?.requestHeaders?.forEach { (k, v) ->
-                                if (k.isNotBlank() && v.isNotBlank()) headers[k] = v
-                            }
-                            if (headers.keys.none { it.equals("Referer", ignoreCase = true) }) {
-                                headers["Referer"] = pageUrl
-                            }
-                            runCatching {
-                                CookieManager.getInstance().getCookie(reqUrl)?.takeIf { it.isNotBlank() }?.let {
-                                    headers["Cookie"] = it
+                        if (reqUrl.isEmpty()) return super.shouldInterceptRequest(view, request)
+
+                        val reqHost = request?.url?.host?.lowercase().orEmpty()
+                        val isMainFrame = request?.isForMainFrame == true
+
+                        if (!isMainFrame && isAdUrl(reqUrl, reqHost, normalizedAds)) {
+                            return emptyResponse()
+                        }
+
+                        if (!isMainFrame && isBlockedStaticAsset(reqUrl)) {
+                            return emptyResponse()
+                        }
+
+                        if (reqUrl.startsWith("http", ignoreCase = true) && isLikelyVideoUrl(reqUrl, isMainFrame)) {
+                            if (finished.compareAndSet(false, true)) {
+                                val headers = LinkedHashMap<String, String>()
+                                request?.requestHeaders?.forEach { (k, v) ->
+                                    if (k.isNotBlank() && v.isNotBlank()) headers[k] = v
+                                }
+                                if (headers.keys.none { it.equals("Referer", ignoreCase = true) }) {
+                                    headers["Referer"] = pageUrl
+                                }
+                                runCatching {
+                                    CookieManager.getInstance().getCookie(reqUrl)?.takeIf { it.isNotBlank() }?.let {
+                                        headers["Cookie"] = it
+                                    }
+                                }
+                                cleanup()
+                                if (cont.isActive) {
+                                    cont.resume(VodPlayResult(url = reqUrl, headers = headers, parse = 0))
                                 }
                             }
-                            webView.post { cleanup() }
-                            if (cont.isActive) {
-                                cont.resume(VodPlayResult(url = reqUrl, headers = headers, parse = 0))
+                            return emptyResponse()
+                        }
+
+                        return super.shouldInterceptRequest(view, request)
+                    }
+
+                    override fun onPageFinished(view: WebView?, url: String?) {
+                        super.onPageFinished(view, url)
+                        if (!finished.get() && clickJs.isNotBlank()) {
+                            runCatching {
+                                view?.evaluateJavascript(clickJs, null)
                             }
                         }
-                        return super.shouldInterceptRequest(view, request)
                     }
 
                     @SuppressLint("WebViewClientOnReceivedSslError")
@@ -105,25 +162,50 @@ object WebViewSniffer {
                 }
 
                 cont.invokeOnCancellation {
-                    finished = true
-                    webView.post { cleanup() }
+                    finished.set(true)
+                    cleanup()
                 }
 
                 val extraHeaders = initialHeaders.filterKeys {
                     !it.equals("User-Agent", ignoreCase = true)
                 }
-                webView.loadUrl(pageUrl, extraHeaders)
+                try {
+                    webView.loadUrl(pageUrl, extraHeaders)
+                } catch (_: Throwable) {
+                    finished.set(true)
+                    cleanup()
+                    if (cont.isActive) cont.resume(null)
+                }
             }
         }
     }
 
-    private fun isLikelyVideoUrl(url: String): Boolean {
+    private fun emptyResponse(): WebResourceResponse =
+        WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
+
+    private fun isAdUrl(url: String, host: String, normalizedAds: List<String>): Boolean {
+        if (normalizedAds.isEmpty()) return false
+        val lowerUrl = url.lowercase()
+        return normalizedAds.any { ad ->
+            (host.isNotEmpty() && host.contains(ad)) || lowerUrl.contains(ad)
+        }
+    }
+
+    private fun isBlockedStaticAsset(url: String): Boolean {
         val clean = url.substringBefore('?').substringBefore('#').lowercase()
-        if (ignoredExtensions.any { clean.endsWith(it) }) return false
+        return blockedAssetExtensions.any { clean.endsWith(it) }
+    }
+
+    private fun isLikelyVideoUrl(url: String, isMainFrame: Boolean): Boolean {
+        val clean = url.substringBefore('?').substringBefore('#').lowercase()
+        if (ignoredVideoExtensions.any { clean.endsWith(it) }) return false
         if (videoExtensions.any { clean.endsWith(it) }) return true
+
+        if (isMainFrame || clean.endsWith(".html") || clean.endsWith(".htm")) return false
 
         val lower = url.lowercase()
         return lower.contains(".m3u8?") || lower.contains(".mp4?") ||
-            lower.contains("type=m3u8") || lower.contains("format=m3u8")
+            lower.contains("type=m3u8") || lower.contains("format=m3u8") ||
+            lower.contains("m3u8")
     }
 }

@@ -9,6 +9,7 @@ import com.koushikdutta.async.http.server.AsyncHttpServerRequest
 import com.koushikdutta.async.http.server.AsyncHttpServerResponse
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -39,6 +40,7 @@ object HttpServer : Loggable() {
         .apply { deleteOnExit() }
 
     val serverUrl: String by lazy { "http://${getLocalIpAddress()}:${SERVER_PORT}" }
+    val vodSearchFlow = MutableSharedFlow<String>(extraBufferCapacity = 1)
 
     fun start(context: Context) {
         CoroutineScope(Dispatchers.IO).launch {
@@ -74,6 +76,10 @@ object HttpServer : Loggable() {
 
                 server.post("/api/vod-source/push") { request, response ->
                     handleVodSourcePush(request, response)
+                }
+
+                server.post("/api/vod/search") { request, response ->
+                    handleVodSearch(request, response)
                 }
 
                 server.post("/api/video-player-user-agent/push") { request, response ->
@@ -241,6 +247,24 @@ object HttpServer : Loggable() {
         }
         Configs.vodSourceUrl = url
         Configs.vodSourceList = (listOf(url) + Configs.vodSourceList).distinct().take(10)
+        wrapResponse(response).send("success")
+    }
+
+    private fun handleVodSearch(
+        request: AsyncHttpServerRequest,
+        response: AsyncHttpServerResponse,
+    ) {
+        val body = runCatching { request.getBody<JSONObjectBody>()?.get() }.getOrNull()
+        val keyword = body?.optString("keyword", "")?.trim().orEmpty()
+        if (keyword.isEmpty()) {
+            wrapResponse(response).apply {
+                code(400)
+                setContentType("application/json")
+                send(JSONObject().put("error", "搜索关键词不能为空").toString())
+            }
+            return
+        }
+        vodSearchFlow.tryEmit(keyword)
         wrapResponse(response).send("success")
     }
 

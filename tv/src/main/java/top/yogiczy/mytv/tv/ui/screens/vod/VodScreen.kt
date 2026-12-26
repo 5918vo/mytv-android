@@ -1,8 +1,12 @@
 package top.yogiczy.mytv.tv.ui.screens.vod
 
+import android.content.Context
 import android.view.SurfaceView
 import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -28,6 +32,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -57,6 +62,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -85,12 +91,14 @@ import androidx.compose.ui.zIndex
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.tv.material3.Border
 import androidx.tv.material3.Button
@@ -107,12 +115,14 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import top.yogiczy.mytv.core.data.entities.vod.VodCategory
 import top.yogiczy.mytv.core.data.entities.vod.VodConfig
 import top.yogiczy.mytv.core.data.entities.vod.VodDetail
 import top.yogiczy.mytv.core.data.entities.vod.VodEpisode
 import top.yogiczy.mytv.core.data.entities.vod.VodFavoriteItem
+import top.yogiczy.mytv.core.data.entities.vod.VodFilterGroup
 import top.yogiczy.mytv.core.data.entities.vod.VodHistoryItem
 import top.yogiczy.mytv.core.data.entities.vod.VodItem
 import top.yogiczy.mytv.core.data.entities.vod.VodPlayLine
@@ -145,8 +155,41 @@ private data class ActiveVodPlayback(
     val initialPositionMs: Long = 0L,
 )
 
+private enum class VodAspectMode(val label: String) {
+    ORIGINAL("原始"),
+    FILL("填充"),
+    RATIO_16_9("16:9"),
+    RATIO_4_3("4:3"),
+}
+
+private const val DEFAULT_BROWSER_UA =
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36"
+
 private val SPEED_OPTIONS = listOf(0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
 private val SKIP_OPTIONS = listOf(0, 60, 90, 120, 150, 180)
+
+@Composable
+private fun rememberVodImageModel(context: Context, rawUrl: String): ImageRequest {
+    return remember(context, rawUrl) {
+        val (parsedUrl, parsedHeaders) = VodRepository.parseHeaderUrl(rawUrl)
+        val cleanUrl = if (parsedUrl.startsWith("//")) "https:$parsedUrl" else parsedUrl
+        val builder = ImageRequest.Builder(context)
+            .data(cleanUrl)
+            .crossfade(true)
+        parsedHeaders.forEach { (k, v) ->
+            builder.addHeader(k, v)
+        }
+        if (cleanUrl.contains("doubanio.com", ignoreCase = true)) {
+            if (parsedHeaders.keys.none { it.equals("Referer", ignoreCase = true) }) {
+                builder.addHeader("Referer", "https://movie.douban.com/")
+            }
+            if (parsedHeaders.keys.none { it.equals("User-Agent", ignoreCase = true) }) {
+                builder.addHeader("User-Agent", DEFAULT_BROWSER_UA)
+            }
+        }
+        builder.build()
+    }
+}
 
 @Composable
 fun VodScreen(
@@ -165,9 +208,13 @@ fun VodScreen(
     var selectedSiteIdx by remember { mutableIntStateOf(0) }
     var categories by remember { mutableStateOf<List<VodCategory>>(emptyList()) }
     var selectedCategoryId by remember { mutableStateOf("") }
+    var filtersMap by remember { mutableStateOf<Map<String, List<VodFilterGroup>>>(emptyMap()) }
+    var selectedFilters by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var items by remember { mutableStateOf<List<VodItem>>(emptyList()) }
     var currentPage by remember { mutableIntStateOf(1) }
     var pageCount by remember { mutableIntStateOf(1) }
+    var autoLoadFailedPage by remember { mutableIntStateOf(-1) }
+    var resetPosterScrollNonce by remember { mutableIntStateOf(0) }
 
     var detailLoading by remember { mutableStateOf(false) }
     var activeDetail by remember { mutableStateOf<Pair<VodSite, VodDetail>?>(null) }
@@ -175,6 +222,9 @@ fun VodScreen(
     var activePlayback by remember { mutableStateOf<ActiveVodPlayback?>(null) }
 
     var showSearchDrawer by remember { mutableStateOf(false) }
+    var searchInitialKeyword by remember { mutableStateOf("") }
+    var searchExcludeSiteKey by remember { mutableStateOf<String?>(null) }
+    var searchTriggerNonce by remember { mutableIntStateOf(0) }
     var showHistoryDrawer by remember { mutableStateOf(false) }
     var showFavoriteDrawer by remember { mutableStateOf(false) }
     var showSourceDrawer by remember { mutableStateOf(false) }
@@ -187,20 +237,59 @@ fun VodScreen(
     var emptyCategoryIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var loadJob by remember { mutableStateOf<Job?>(null) }
     var listJob by remember { mutableStateOf<Job?>(null) }
+    val posterGridState = rememberLazyGridState()
 
-    suspend fun loadCategoryItems(site: VodSite, typeId: String, page: Int = 1, append: Boolean = false) {
-        if (append) isLoadingMore = true else isLoading = true
+    fun openSearch(
+        keyword: String = "",
+        excludeSiteKey: String? = null,
+        autoSearch: Boolean = false,
+    ) {
+        val trimmed = keyword.trim()
+        searchInitialKeyword = trimmed
+        searchExcludeSiteKey = excludeSiteKey
+        if (autoSearch && trimmed.isNotEmpty()) {
+            searchTriggerNonce++
+        }
+        showHistoryDrawer = false
+        showFavoriteDrawer = false
+        showSourceDrawer = false
+        showSearchDrawer = true
+    }
+
+    suspend fun loadCategoryItems(
+        site: VodSite,
+        typeId: String,
+        page: Int = 1,
+        append: Boolean = false,
+        extend: Map<String, String> = selectedFilters,
+    ) {
+        if (append) isLoadingMore = true else {
+            isLoading = true
+            autoLoadFailedPage = -1
+        }
         errorMessage = null
-        val res = VodRepository.fetchCategory(site, typeId, page = page)
+        val res = VodRepository.fetchCategory(site, typeId, page = page, extend = extend)
         res.onSuccess { pageRes ->
-            items = if (append) (items + pageRes.items).distinctBy { it.id } else pageRes.items
+            val prevSize = items.size
+            val merged = if (append) (items + pageRes.items).distinctBy { it.id } else pageRes.items
+            items = merged
             currentPage = pageRes.page
-            pageCount = pageRes.pageCount
+            pageCount = if (append && (pageRes.items.isEmpty() || merged.size == prevSize)) {
+                currentPage
+            } else {
+                pageRes.pageCount
+            }
+            autoLoadFailedPage = -1
+            if (!append) {
+                resetPosterScrollNonce++
+            }
             if (items.isEmpty()) {
                 errorMessage = "该分类暂无影片"
             }
         }.onFailure { ex ->
-            if (!append) {
+            if (append) {
+                autoLoadFailedPage = page
+            } else {
                 errorMessage = "加载分类失败：${ex.message}"
             }
         }
@@ -212,22 +301,27 @@ fun VodScreen(
         isLoading = true
         errorMessage = null
         categories = emptyList()
+        filtersMap = emptyMap()
+        selectedFilters = emptyMap()
         items = emptyList()
         selectedCategoryId = ""
         emptyCategoryIds = emptySet()
         currentPage = 1
         pageCount = 1
+        autoLoadFailedPage = -1
         val res = VodRepository.fetchHome(site)
         res.onSuccess { home ->
             categories = home.categories
+            filtersMap = home.filters
             items = home.items
             if (items.isNotEmpty()) {
                 // 同时拉一下首页 pageCount（兼容部分 CMS 首页未带总数）
-                pageCount = if (home.items.size >= 18) 99 else 1
+                pageCount = if (site.type != 3 && home.items.size >= 18) 99 else 1
+                resetPosterScrollNonce++
             } else if (categories.isNotEmpty()) {
                 val firstCat = categories.first()
                 selectedCategoryId = firstCat.id
-                loadCategoryItems(site, firstCat.id, page = 1, append = false)
+                loadCategoryItems(site, firstCat.id, page = 1, append = false, extend = emptyMap())
                 return@onSuccess
             } else {
                 errorMessage = "「${site.name}」暂无影片"
@@ -251,10 +345,13 @@ fun VodScreen(
             errorMessage = null
             vodConfig = null
             categories = emptyList()
+            filtersMap = emptyMap()
+            selectedFilters = emptyMap()
             items = emptyList()
             selectedSiteIdx = 0
             emptySiteKeys = emptySet()
             emptyCategoryIds = emptySet()
+            autoLoadFailedPage = -1
             if (!keepSubRepos) repoEntries = emptyList()
 
             val configRes = VodRepository.fetchConfig(targetUrl)
@@ -283,18 +380,49 @@ fun VodScreen(
         }
     }
 
-    fun openDetail(site: VodSite, vodId: String) {
+    fun openDetail(
+        site: VodSite,
+        vodId: String,
+        fallbackName: String = "",
+        allowSearchFallback: Boolean = false,
+    ) {
+        if (vodId.startsWith("msearch:", ignoreCase = true) && fallbackName.isNotBlank()) {
+            openSearch(
+                keyword = fallbackName,
+                excludeSiteKey = site.key,
+                autoSearch = true,
+            )
+            return
+        }
         detailLoading = true
         coroutineScope.launch {
             val res = VodRepository.fetchDetail(site, vodId)
             detailLoading = false
             res.onSuccess { detail ->
+                if (detail.playLines.isEmpty() && allowSearchFallback) {
+                    val searchTitle = detail.name.ifBlank { fallbackName }
+                    if (searchTitle.isNotBlank()) {
+                        openSearch(
+                            keyword = searchTitle,
+                            excludeSiteKey = site.key,
+                            autoSearch = true,
+                        )
+                        return@onSuccess
+                    }
+                }
                 activeLineIdx = 0
                 activeDetail = site to detail
             }.onFailure { ex ->
-                val msg = "获取详情失败：${ex.message}"
-                errorMessage = msg
-                Snackbar.show(msg, type = SnackbarType.ERROR)
+                if (allowSearchFallback && fallbackName.isNotBlank()) {
+                    openSearch(
+                        keyword = fallbackName,
+                        excludeSiteKey = site.key,
+                        autoSearch = true,
+                    )
+                } else {
+                    val msg = "获取详情失败：${ex.message}"
+                    Snackbar.show(msg, type = SnackbarType.ERROR)
+                }
             }
         }
     }
@@ -338,6 +466,22 @@ fun VodScreen(
         reloadAll()
     }
 
+    // 监听手机网页端推送的点播搜索关键词
+    LaunchedEffect(Unit) {
+        HttpServer.vodSearchFlow.collect { pushedKeyword ->
+            val trimmed = pushedKeyword.trim()
+            if (trimmed.isNotEmpty()) {
+                activePlayback = null
+                activeDetail = null
+                openSearch(
+                    keyword = trimmed,
+                    excludeSiteKey = null,
+                    autoSearch = true,
+                )
+            }
+        }
+    }
+
     val allSites = vodConfig?.sites.orEmpty()
     val sites = remember(allSites, emptySiteKeys) {
         val filtered = allSites.filterNot { it.key in emptySiteKeys }
@@ -348,14 +492,81 @@ fun VodScreen(
     val visibleCategories = remember(categories, emptyCategoryIds) {
         categories.filterNot { it.id.isNotBlank() && it.id in emptyCategoryIds }
     }
+    val activeFilterGroups = remember(filtersMap, selectedCategoryId) {
+        filtersMap[selectedCategoryId].orEmpty().take(3)
+    }
+
     val siteListState = rememberLazyListState()
     val categoryListState = rememberLazyListState()
+    val filterListStates = listOf(
+        rememberLazyListState(),
+        rememberLazyListState(),
+        rememberLazyListState(),
+    )
     val searchBtnRequester = remember { FocusRequester() }
     val firstPosterRequester = remember { FocusRequester() }
     val siteRequesters = remember(sites.size) { List(sites.size) { FocusRequester() } }
     val catRequesters = remember(visibleCategories.size) { List(visibleCategories.size) { FocusRequester() } }
+    val filterRequesters = remember(activeFilterGroups) {
+        activeFilterGroups.map { group -> List(group.options.size) { FocusRequester() } }
+    }
     var lastFocusedSiteIdx by remember { mutableIntStateOf(0) }
     var lastFocusedCatIdx by remember { mutableIntStateOf(0) }
+    val lastFocusedFilterIndices = remember(activeFilterGroups) { IntArray(3) }
+
+    LaunchedEffect(selectedCategoryId, activeFilterGroups) {
+        activeFilterGroups.indices.forEach { idx ->
+            val state = filterListStates.getOrNull(idx) ?: return@forEach
+            if (state.firstVisibleItemIndex > 0 && state.layoutInfo.totalItemsCount > 0) {
+                state.scrollToItem(0)
+            }
+        }
+    }
+
+    // 仅在网格已挂载且非加载态时将滚动位置重置到顶部，避免在 isLoading==true 时挂起死锁
+    LaunchedEffect(resetPosterScrollNonce, isLoading) {
+        if (!isLoading && items.isNotEmpty() && posterGridState.firstVisibleItemIndex > 0) {
+            posterGridState.scrollToItem(0)
+        }
+    }
+
+    // 滚动接近底部时自动加载下一页
+    LaunchedEffect(
+        posterGridState,
+        currentSite,
+        selectedCategoryId,
+        selectedFilters,
+        currentPage,
+        pageCount,
+        isLoading,
+        isLoadingMore,
+        autoLoadFailedPage,
+        items.size,
+    ) {
+        val site = currentSite ?: return@LaunchedEffect
+        if (isLoading || isLoadingMore || currentPage >= pageCount || items.isEmpty()) return@LaunchedEffect
+        if (autoLoadFailedPage == currentPage + 1) return@LaunchedEffect
+        snapshotFlow {
+            posterGridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
+        }
+            .distinctUntilChanged()
+            .collect { lastVisible ->
+                if (lastVisible >= 0 && lastVisible >= items.size - 5 && !isLoading && !isLoadingMore &&
+                    currentPage < pageCount && autoLoadFailedPage != currentPage + 1
+                ) {
+                    listJob?.cancel()
+                    listJob = coroutineScope.launch {
+                        loadCategoryItems(
+                            site = site,
+                            typeId = selectedCategoryId,
+                            page = currentPage + 1,
+                            append = true,
+                            extend = selectedFilters,
+                        )
+                    }
+                }
+            }
+    }
 
     fun focusLazyItem(
         state: LazyListState,
@@ -389,12 +600,42 @@ fun VodScreen(
         focusLazyItem(categoryListState, catRequesters, target)
     }
 
+    fun focusFilterBand(rowIdx: Int) {
+        val group = activeFilterGroups.getOrNull(rowIdx) ?: return
+        val requesters = filterRequesters.getOrNull(rowIdx) ?: return
+        if (requesters.isEmpty()) return
+        val selectedVal = selectedFilters[group.key]
+        val selectedIdx = if (selectedVal != null) {
+            group.options.indexOfFirst { it.value == selectedVal }
+        } else {
+            -1
+        }
+        val target = selectedIdx.takeIf { it in requesters.indices }
+            ?: lastFocusedFilterIndices[rowIdx].coerceIn(0, requesters.lastIndex)
+        focusLazyItem(filterListStates[rowIdx], requesters, target)
+    }
+
+    fun focusPosterGrid() {
+        if (items.isEmpty() || isLoading) return
+        coroutineScope.launch {
+            if (posterGridState.firstVisibleItemIndex > 0 &&
+                posterGridState.layoutInfo.totalItemsCount > 0
+            ) {
+                posterGridState.scrollToItem(0)
+                delay(25)
+            }
+            firstPosterRequester.saveRequestFocus()
+        }
+    }
+
     // 正在播放点播视频时全屏接管
     val playback = activePlayback
     if (playback != null) {
         VodPlayerOverlay(
             playback = playback,
+            vodConfig = vodConfig,
             onHistoryUpdated = { historyList = Configs.vodHistoryList },
+            onLineChanged = { activeLineIdx = it },
             onClose = {
                 activePlayback = null
                 historyList = Configs.vodHistoryList
@@ -438,6 +679,14 @@ fun VodScreen(
                 )
                 favoriteList = Configs.vodFavoriteList
             },
+            onSearchOtherSources = {
+                activeDetail = null
+                openSearch(
+                    keyword = detail.name,
+                    excludeSiteKey = site.key,
+                    autoSearch = true,
+                )
+            },
             selectedLineIdx = activeLineIdx,
             onLineSelected = { activeLineIdx = it },
             onEpisodeSelected = { playLine, epIdx, resumeMs ->
@@ -454,6 +703,14 @@ fun VodScreen(
     }
 
     val anyDrawerOpen = showSearchDrawer || showHistoryDrawer || showFavoriteDrawer || showSourceDrawer
+    var wasDrawerOpen by remember { mutableStateOf(false) }
+    LaunchedEffect(anyDrawerOpen) {
+        if (wasDrawerOpen && !anyDrawerOpen) {
+            delay(30)
+            searchBtnRequester.saveRequestFocus()
+        }
+        wasDrawerOpen = anyDrawerOpen
+    }
 
     BackHandler {
         when {
@@ -533,7 +790,8 @@ fun VodScreen(
                             when {
                                 sites.size > 1 -> focusSitesBand()
                                 visibleCategories.isNotEmpty() -> focusCategoriesBand()
-                                items.isNotEmpty() -> firstPosterRequester.saveRequestFocus()
+                                activeFilterGroups.isNotEmpty() -> focusFilterBand(0)
+                                items.isNotEmpty() -> focusPosterGrid()
                             }
                             true
                         } else false
@@ -546,7 +804,7 @@ fun VodScreen(
                             .then(if (sites.size <= 1) Modifier.focusOnLaunched() else Modifier),
                         icon = Icons.Default.Search,
                         label = "搜索",
-                        onClick = { showSearchDrawer = true },
+                        onClick = { openSearch(keyword = "", excludeSiteKey = null, autoSearch = false) },
                     )
                     GlassActionButton(
                         icon = Icons.Default.Favorite,
@@ -597,7 +855,7 @@ fun VodScreen(
                         GlassPillTab(
                             modifier = Modifier
                                 .focusRequester(siteRequesters[idx])
-                                .then(if (idx == 0 && selectedSiteIdx == 0) Modifier.focusOnLaunched() else Modifier)
+                                .then(if (idx == safeSiteIdx) Modifier.focusOnLaunched() else Modifier)
                                 .onFocusChanged { if (it.isFocused) lastFocusedSiteIdx = idx }
                                 .onPreviewKeyEvent { ev ->
                                     if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
@@ -617,7 +875,8 @@ fun VodScreen(
                                         Key.DirectionDown -> {
                                             when {
                                                 visibleCategories.isNotEmpty() -> focusCategoriesBand()
-                                                items.isNotEmpty() -> firstPosterRequester.saveRequestFocus()
+                                                activeFilterGroups.isNotEmpty() -> focusFilterBand(0)
+                                                items.isNotEmpty() -> focusPosterGrid()
                                             }
                                             true
                                         }
@@ -667,7 +926,10 @@ fun VodScreen(
                                             true
                                         }
                                         Key.DirectionDown -> {
-                                            if (items.isNotEmpty()) firstPosterRequester.saveRequestFocus()
+                                            when {
+                                                activeFilterGroups.isNotEmpty() -> focusFilterBand(0)
+                                                items.isNotEmpty() -> focusPosterGrid()
+                                            }
                                             true
                                         }
                                         else -> false
@@ -676,15 +938,131 @@ fun VodScreen(
                             title = cat.name,
                             isSelected = cat.id == selectedCategoryId,
                             onClick = {
-                                if (selectedCategoryId != cat.id) {
+                                if (selectedCategoryId != cat.id || selectedFilters.isNotEmpty()) {
                                     selectedCategoryId = cat.id
+                                    selectedFilters = emptyMap()
+                                    autoLoadFailedPage = -1
                                     listJob?.cancel()
                                     listJob = coroutineScope.launch {
-                                        loadCategoryItems(currentSite, cat.id, page = 1, append = false)
+                                        loadCategoryItems(
+                                            currentSite,
+                                            cat.id,
+                                            page = 1,
+                                            append = false,
+                                            extend = emptyMap(),
+                                        )
                                     }
                                 }
                             },
                         )
+                    }
+                }
+            }
+
+            // 分类筛选 / 排序行（最多 3 行，显式方向键交接）
+            if (activeFilterGroups.isNotEmpty() && currentSite != null) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    activeFilterGroups.forEachIndexed { fIdx, group ->
+                        val rowRequesters = filterRequesters.getOrNull(fIdx).orEmpty()
+                        val rowState = filterListStates[fIdx]
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            if (group.name.isNotBlank()) {
+                                Text(
+                                    text = group.name,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = Color.White.copy(alpha = 0.6f),
+                                    maxLines = 1,
+                                )
+                            }
+                            LazyRow(
+                                state = rowState,
+                                modifier = Modifier.weight(1f),
+                                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                itemsIndexed(
+                                    group.options,
+                                    key = { optIdx, opt -> "${group.key}_${optIdx}_${opt.value}" },
+                                ) { optIdx, opt ->
+                                    val currentVal = selectedFilters[group.key]
+                                    val isSelected = if (currentVal == null) {
+                                        opt.value.isBlank() || (optIdx == 0 && group.options.none { it.value.isBlank() })
+                                    } else {
+                                        currentVal == opt.value
+                                    }
+                                    val req = rowRequesters.getOrNull(optIdx)
+                                    GlassPillTab(
+                                        modifier = Modifier
+                                            .then(if (req != null) Modifier.focusRequester(req) else Modifier)
+                                            .onFocusChanged { if (it.isFocused) lastFocusedFilterIndices[fIdx] = optIdx }
+                                            .onPreviewKeyEvent { ev ->
+                                                if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                                                when (ev.key) {
+                                                    Key.DirectionLeft -> {
+                                                        if (optIdx > 0) focusLazyItem(rowState, rowRequesters, optIdx - 1)
+                                                        true
+                                                    }
+                                                    Key.DirectionRight -> {
+                                                        if (optIdx < group.options.lastIndex) {
+                                                            focusLazyItem(rowState, rowRequesters, optIdx + 1)
+                                                        }
+                                                        true
+                                                    }
+                                                    Key.DirectionUp -> {
+                                                        when {
+                                                            fIdx > 0 -> focusFilterBand(fIdx - 1)
+                                                            visibleCategories.isNotEmpty() -> focusCategoriesBand()
+                                                            sites.size > 1 -> focusSitesBand()
+                                                            else -> searchBtnRequester.saveRequestFocus()
+                                                        }
+                                                        true
+                                                    }
+                                                    Key.DirectionDown -> {
+                                                        when {
+                                                            fIdx < activeFilterGroups.lastIndex -> focusFilterBand(fIdx + 1)
+                                                            items.isNotEmpty() -> focusPosterGrid()
+                                                        }
+                                                        true
+                                                    }
+                                                    else -> false
+                                                }
+                                            },
+                                        title = opt.name,
+                                        isSelected = isSelected,
+                                        compact = true,
+                                        onClick = {
+                                            val updated = selectedFilters.toMutableMap()
+                                            if (opt.value.isBlank()) {
+                                                updated.remove(group.key)
+                                            } else {
+                                                updated[group.key] = opt.value
+                                            }
+                                            if (updated != selectedFilters) {
+                                                selectedFilters = updated
+                                                autoLoadFailedPage = -1
+                                                listJob?.cancel()
+                                                listJob = coroutineScope.launch {
+                                                    loadCategoryItems(
+                                                        site = currentSite,
+                                                        typeId = selectedCategoryId,
+                                                        page = 1,
+                                                        append = false,
+                                                        extend = updated,
+                                                    )
+                                                }
+                                            }
+                                        },
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -731,6 +1109,7 @@ fun VodScreen(
 
                     else -> {
                         LazyVerticalGrid(
+                            state = posterGridState,
                             columns = GridCells.Fixed(5),
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
                             horizontalArrangement = Arrangement.spacedBy(16.dp),
@@ -743,6 +1122,7 @@ fun VodScreen(
                                         .onPreviewKeyEvent { ev ->
                                             if (ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionUp && idx < 5) {
                                                 when {
+                                                    activeFilterGroups.isNotEmpty() -> focusFilterBand(activeFilterGroups.lastIndex)
                                                     visibleCategories.isNotEmpty() -> focusCategoriesBand()
                                                     sites.size > 1 -> focusSitesBand()
                                                     else -> searchBtnRequester.saveRequestFocus()
@@ -753,7 +1133,20 @@ fun VodScreen(
                                     item = item,
                                     onClick = {
                                         val site = currentSite ?: return@VodPosterCard
-                                        openDetail(site, item.id)
+                                        if (item.id.startsWith("msearch:", ignoreCase = true)) {
+                                            openSearch(
+                                                keyword = item.name,
+                                                excludeSiteKey = site.key,
+                                                autoSearch = true,
+                                            )
+                                        } else {
+                                            openDetail(
+                                                site = site,
+                                                vodId = item.id,
+                                                fallbackName = item.name,
+                                                allowSearchFallback = true,
+                                            )
+                                        }
                                     },
                                 )
                             }
@@ -771,6 +1164,7 @@ fun VodScreen(
                                             label = if (isLoadingMore) "正在加载第 ${currentPage + 1} 页…" else "加载更多（第 $currentPage 页）",
                                             onClick = {
                                                 if (!isLoadingMore) {
+                                                    autoLoadFailedPage = -1
                                                     listJob?.cancel()
                                                     listJob = coroutineScope.launch {
                                                         loadCategoryItems(
@@ -778,6 +1172,7 @@ fun VodScreen(
                                                             selectedCategoryId,
                                                             page = currentPage + 1,
                                                             append = true,
+                                                            extend = selectedFilters,
                                                         )
                                                     }
                                                 }
@@ -828,10 +1223,18 @@ fun VodScreen(
                 header = { Text("聚合搜索") },
             ) {
                 VodSearchDrawerContent(
-                    sites = sites,
-                    onItemSelected = { site, vodId ->
+                    sites = allSites,
+                    initialKeyword = searchInitialKeyword,
+                    excludeSiteKey = searchExcludeSiteKey,
+                    triggerNonce = searchTriggerNonce,
+                    onItemSelected = { site, item ->
                         showSearchDrawer = false
-                        openDetail(site, vodId)
+                        openDetail(
+                            site = site,
+                            vodId = item.id,
+                            fallbackName = item.name,
+                            allowSearchFallback = false,
+                        )
                     },
                 )
             }
@@ -921,32 +1324,52 @@ fun VodScreen(
 @Composable
 private fun VodSearchDrawerContent(
     sites: List<VodSite>,
-    onItemSelected: (VodSite, String) -> Unit,
+    initialKeyword: String = "",
+    excludeSiteKey: String? = null,
+    triggerNonce: Int = 0,
+    onItemSelected: (VodSite, VodItem) -> Unit,
 ) {
     val coroutineScope = rememberCoroutineScope()
-    var keyword by remember { mutableStateOf("") }
+    var keyword by remember { mutableStateOf(initialKeyword) }
     var searching by remember { mutableStateOf(false) }
     var tip by remember { mutableStateOf<String?>(null) }
     var results by remember { mutableStateOf<List<VodSearchResult>>(emptyList()) }
+    var searchJob by remember { mutableStateOf<Job?>(null) }
 
-    fun doSearch() {
-        val q = keyword.trim()
+    fun doSearch(targetKeyword: String = keyword, excludeKey: String? = null) {
+        val q = targetKeyword.trim()
         if (sites.isEmpty()) {
-            tip = "当前没有可用的直连点播源"
+            tip = "当前没有可用的点播源"
             return
         }
         if (q.isEmpty()) {
             tip = "请输入影片关键词"
             return
         }
+        searchJob?.cancel()
         searching = true
         tip = null
         results = emptyList()
-        coroutineScope.launch {
-            val found = VodRepository.searchAll(sites, q, maxSites = 8)
+        searchJob = coroutineScope.launch {
+            val found = VodRepository.searchAll(
+                sites = sites,
+                keyword = q,
+                excludeSiteKey = excludeKey,
+            )
             results = found
-            if (found.isEmpty()) tip = "未找到相关影片"
+            if (found.isEmpty()) tip = "未找到「$q」相关影片"
             searching = false
+        }
+    }
+
+    LaunchedEffect(initialKeyword, triggerNonce, sites.isNotEmpty()) {
+        if (initialKeyword.isNotBlank() && triggerNonce > 0) {
+            keyword = initialKeyword
+            if (sites.isNotEmpty()) {
+                doSearch(initialKeyword, excludeSiteKey)
+            } else {
+                tip = "点播源尚未加载完成，请稍候…"
+            }
         }
     }
 
@@ -957,7 +1380,7 @@ private fun VodSearchDrawerContent(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text(
-            text = "并发搜索最多 8 个可用站点",
+            text = "跨站并发搜索可用点播源",
             style = MaterialTheme.typography.bodySmall,
             color = Color.White.copy(alpha = 0.6f),
         )
@@ -996,7 +1419,7 @@ private fun VodSearchDrawerContent(
                 modifier = Modifier.focusOnLaunched(),
                 icon = Icons.Default.Search,
                 label = "搜索",
-                onClick = { doSearch() },
+                onClick = { doSearch(keyword, excludeKey = null) },
             )
         }
 
@@ -1019,10 +1442,10 @@ private fun VodSearchDrawerContent(
             ) { _, res ->
                 val item = res.item
                 Surface(
-                    onClick = { onItemSelected(res.site, item.id) },
+                    onClick = { onItemSelected(res.site, item) },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .handleKeyEvents(onSelect = { onItemSelected(res.site, item.id) }),
+                        .handleKeyEvents(onSelect = { onItemSelected(res.site, item) }),
                     shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(10.dp)),
                     colors = ClickableSurfaceDefaults.colors(
                         containerColor = Color.White.copy(alpha = 0.08f),
@@ -1359,6 +1782,7 @@ private fun GlassPillTab(
     title: String,
     isSelected: Boolean,
     modifier: Modifier = Modifier,
+    compact: Boolean = false,
     onClick: () -> Unit,
 ) {
     val pillShape = remember { RoundedCornerShape(50) }
@@ -1384,9 +1808,13 @@ private fun GlassPillTab(
     ) {
         Text(
             text = title,
-            style = MaterialTheme.typography.labelLarge,
+            style = if (compact) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelLarge,
             fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+            modifier = if (compact) {
+                Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+            } else {
+                Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+            },
         )
     }
 }
@@ -1424,17 +1852,7 @@ private fun VodPosterCard(
                     .background(Color.Black.copy(alpha = 0.4f)),
             ) {
                 if (item.pic.isNotBlank()) {
-                    val context = LocalContext.current
-                    val imageModel = remember(item.pic) {
-                        val builder = ImageRequest.Builder(context)
-                            .data(item.pic)
-                            .crossfade(true)
-                        if (item.pic.contains("doubanio.com", ignoreCase = true)) {
-                            builder.addHeader("Referer", "https://movie.douban.com/")
-                                .addHeader("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36")
-                        }
-                        builder.build()
-                    }
+                    val imageModel = rememberVodImageModel(LocalContext.current, item.pic)
                     AsyncImage(
                         model = imageModel,
                         contentDescription = item.name,
@@ -1477,11 +1895,13 @@ private fun VodDetailPage(
     isFavorited: Boolean,
     onBack: () -> Unit,
     onToggleFavorite: () -> Unit,
+    onSearchOtherSources: () -> Unit,
     selectedLineIdx: Int,
     onLineSelected: (Int) -> Unit,
     onEpisodeSelected: (VodPlayLine, Int, Long) -> Unit,
 ) {
-    val childPadding = rememberChildPadding()
+    val context = LocalContext.current
+    val posterModel = if (detail.pic.isNotBlank()) rememberVodImageModel(context, detail.pic) else null
     val lines = detail.playLines
     val safeLineIdx = selectedLineIdx.coerceIn(0, (lines.size - 1).coerceAtLeast(0))
     val currentLine = lines.getOrNull(safeLineIdx)
@@ -1503,9 +1923,9 @@ private fun VodDetailPage(
             .background(Color(0xFF070B12)),
     ) {
         // 全屏暗化海报背景 + 液态暗角渐变
-        if (detail.pic.isNotBlank()) {
+        if (posterModel != null) {
             AsyncImage(
-                model = detail.pic,
+                model = posterModel,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 alpha = 0.28f,
@@ -1573,9 +1993,9 @@ private fun VodDetailPage(
                 horizontalArrangement = Arrangement.spacedBy(24.dp),
                 verticalAlignment = Alignment.Top,
             ) {
-                if (detail.pic.isNotBlank()) {
+                if (posterModel != null) {
                     AsyncImage(
-                        model = detail.pic,
+                        model = posterModel,
                         contentDescription = detail.name,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
@@ -1740,6 +2160,12 @@ private fun VodDetailPage(
                             label = if (isFavorited) "已收藏" else "收藏",
                             onClick = onToggleFavorite,
                         )
+
+                        GlassActionButton(
+                            icon = Icons.Default.SwapHoriz,
+                            label = "换源",
+                            onClick = onSearchOtherSources,
+                        )
                     }
                 }
             }
@@ -1867,30 +2293,55 @@ private fun VodDetailPage(
 @Composable
 private fun VodPlayerOverlay(
     playback: ActiveVodPlayback,
+    vodConfig: VodConfig?,
     onHistoryUpdated: () -> Unit,
+    onLineChanged: (Int) -> Unit = {},
     onClose: () -> Unit,
 ) {
     val context = LocalContext.current
+    val lines = playback.detail.playLines
+    val initialLineIdx = remember(playback) {
+        lines.indexOfFirst { it.name == playback.line.name }.takeIf { it >= 0 } ?: 0
+    }
+    var currentLineIdx by remember { mutableIntStateOf(initialLineIdx) }
     var currentIdx by remember {
-        mutableIntStateOf(playback.initialEpisodeIdx.coerceIn(0, playback.line.episodes.lastIndex))
+        val initEps = (lines.getOrNull(initialLineIdx) ?: playback.line).episodes
+        mutableIntStateOf(playback.initialEpisodeIdx.coerceIn(0, initEps.lastIndex.coerceAtLeast(0)))
     }
     var pendingSeekMs by remember { mutableLongStateOf(playback.initialPositionMs) }
     var currentPosMs by remember { mutableLongStateOf(playback.initialPositionMs) }
     var durationMs by remember { mutableLongStateOf(0L) }
     var playbackSpeed by remember { mutableFloatStateOf(1.0f) }
+    var aspectMode by remember { mutableStateOf(VodAspectMode.ORIGINAL) }
+    var videoAspectRatio by remember { mutableFloatStateOf(16f / 9f) }
     var skipIntroSec by remember { mutableIntStateOf(Configs.vodSkipIntroSec) }
     var skipOutroSec by remember { mutableIntStateOf(Configs.vodSkipOutroSec) }
     var showControlsDrawer by remember { mutableStateOf(false) }
     var playerError by remember { mutableStateOf<String?>(null) }
     var isResolving by remember { mutableStateOf(false) }
     var resolvingText by remember { mutableStateOf("正在解析播放地址…") }
+    var isPlaying by remember { mutableStateOf(false) }
+    var osdVisible by remember { mutableStateOf(true) }
+    var osdResetToken by remember { mutableIntStateOf(0) }
+
     var lastPlayUrl by remember { mutableStateOf("") }
     var lastPlayParse by remember { mutableIntStateOf(0) }
+    var activePlayUrl by remember { mutableStateOf("") }
+    var activePlayHeaders by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+    var forcedHlsAttempted by remember { mutableStateOf(false) }
+    var availableQualities by remember { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
+    var activeQualityIdx by remember { mutableIntStateOf(0) }
+    var triedQualityIndices by remember { mutableStateOf<Set<Int>>(emptySet()) }
 
-    val episode: VodEpisode = playback.line.episodes[currentIdx]
+    val playerFocusRequester = remember { FocusRequester() }
+    val currentLine: VodPlayLine = lines.getOrNull(currentLineIdx) ?: playback.line
+    val safeEpisodeIdx = currentIdx.coerceIn(0, currentLine.episodes.lastIndex.coerceAtLeast(0))
+    val episode: VodEpisode? = currentLine.episodes.getOrNull(safeEpisodeIdx)
     val allLineNames = remember(playback.detail.playLines) {
         playback.detail.playLines.map { it.name }
     }
+
+    fun activeLine(): VodPlayLine = lines.getOrNull(currentLineIdx) ?: playback.line
 
     val httpFactory = remember {
         DefaultHttpDataSource.Factory()
@@ -1914,9 +2365,47 @@ private fun VodPlayerOverlay(
             .apply { playWhenReady = true }
     }
 
+    fun startExoPlayer(
+        url: String,
+        headers: Map<String, String>,
+        forceHls: Boolean = false,
+    ) {
+        activePlayUrl = url
+        activePlayHeaders = headers
+        lastPlayUrl = url
+        val ua = headers.entries
+            .firstOrNull { it.key.equals("User-Agent", ignoreCase = true) }?.value
+        val otherHeaders = headers
+            .filterKeys { !it.equals("User-Agent", ignoreCase = true) }
+        httpFactory.setUserAgent(ua ?: "okhttp/3.12.11")
+        httpFactory.setDefaultRequestProperties(otherHeaders)
+        val mediaItem = MediaItem.fromUri(url)
+        if (forceHls) {
+            val hlsSource = HlsMediaSource.Factory(
+                DefaultDataSource.Factory(context, httpFactory)
+            )
+                .setAllowChunklessPreparation(true)
+                .createMediaSource(mediaItem)
+            exoPlayer.setMediaSource(hlsSource)
+        } else {
+            exoPlayer.setMediaItem(mediaItem)
+        }
+        exoPlayer.setPlaybackSpeed(playbackSpeed)
+        exoPlayer.prepare()
+    }
+
+    fun isExtensionlessHttpUrl(url: String): Boolean {
+        if (!url.startsWith("http", ignoreCase = true)) return false
+        val path = url.substringBefore('?').substringBefore('#')
+        val lastSeg = path.substringAfterLast('/', "")
+        return !lastSeg.contains('.')
+    }
+
     fun saveProgress(idx: Int = currentIdx) {
-        val safeIdx = idx.coerceIn(0, playback.line.episodes.lastIndex)
-        val epName = playback.line.episodes[safeIdx].name
+        val line = activeLine()
+        if (line.episodes.isEmpty()) return
+        val safeIdx = idx.coerceIn(0, line.episodes.lastIndex)
+        val epName = line.episodes[safeIdx].name
         val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
         val dur = exoPlayer.duration.coerceAtLeast(0L)
         Configs.upsertVodHistory(
@@ -1930,7 +2419,7 @@ private fun VodPlayerOverlay(
                 vodId = playback.detail.id,
                 vodName = playback.detail.name,
                 vodPic = playback.detail.pic,
-                lineName = playback.line.name,
+                lineName = line.name,
                 episodeIdx = safeIdx,
                 episodeName = epName,
                 positionMs = pos,
@@ -1940,8 +2429,39 @@ private fun VodPlayerOverlay(
         onHistoryUpdated()
     }
 
+    // OSD 4 秒无操作自动隐藏（暂停 / 解析中 / 报错 / 抽屉打开时常显）
+    val shouldKeepOsdVisible = !isPlaying || isResolving || playerError != null || showControlsDrawer
+    LaunchedEffect(osdResetToken, shouldKeepOsdVisible) {
+        osdVisible = true
+        if (!shouldKeepOsdVisible) {
+            delay(4_000L)
+            osdVisible = false
+        }
+    }
+
+    // 关闭控制抽屉后焦点回到播放器根容器
+    LaunchedEffect(showControlsDrawer) {
+        if (!showControlsDrawer) {
+            delay(30)
+            playerFocusRequester.saveRequestFocus()
+        }
+    }
+
     DisposableEffect(Unit) {
         val listener = object : Player.Listener {
+            override fun onIsPlayingChanged(playing: Boolean) {
+                isPlaying = playing
+            }
+
+            override fun onVideoSizeChanged(videoSize: VideoSize) {
+                if (videoSize.width > 0 && videoSize.height > 0) {
+                    val ratio = (videoSize.width.toFloat() * videoSize.pixelWidthHeightRatio) / videoSize.height.toFloat()
+                    if (ratio in 0.25f..4.0f) {
+                        videoAspectRatio = ratio
+                    }
+                }
+            }
+
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (playbackState == Player.STATE_READY) {
                     playerError = null
@@ -1954,13 +2474,48 @@ private fun VodPlayerOverlay(
                         exoPlayer.seekTo(target)
                         pendingSeekMs = 0L
                     }
-                } else if (playbackState == Player.STATE_ENDED && currentIdx < playback.line.episodes.lastIndex) {
-                    pendingSeekMs = 0L
-                    currentIdx++
+                } else if (playbackState == Player.STATE_ENDED) {
+                    val line = activeLine()
+                    if (currentIdx < line.episodes.lastIndex) {
+                        pendingSeekMs = 0L
+                        currentIdx++
+                    }
                 }
             }
 
             override fun onPlayerError(error: PlaybackException) {
+                // 1) 无后缀或容器无法识别时，自动强制以 HLS (chunkless) 重试一次
+                val shouldRetryAsHls = !forcedHlsAttempted &&
+                    activePlayUrl.startsWith("http", ignoreCase = true) &&
+                    (
+                        error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED ||
+                            error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED ||
+                            (error.errorCode == PlaybackException.ERROR_CODE_IO_UNSPECIFIED &&
+                                isExtensionlessHttpUrl(activePlayUrl))
+                        )
+                if (shouldRetryAsHls) {
+                    forcedHlsAttempted = true
+                    playerError = null
+                    startExoPlayer(activePlayUrl, activePlayHeaders, forceHls = true)
+                    return
+                }
+
+                // 2) 若返回多清晰度/多线路 extraUrls，自动依次回退到下一个未尝试的地址
+                if (availableQualities.size > 1) {
+                    val nextIdx = availableQualities.indices.firstOrNull { it !in triedQualityIndices }
+                    if (nextIdx != null) {
+                        val nextUrl = availableQualities[nextIdx].second
+                        if (nextUrl.isNotBlank()) {
+                            activeQualityIdx = nextIdx
+                            triedQualityIndices = triedQualityIndices + nextIdx
+                            forcedHlsAttempted = false
+                            playerError = null
+                            startExoPlayer(nextUrl, activePlayHeaders, forceHls = false)
+                            return
+                        }
+                    }
+                }
+
                 val httpCode = (error.cause as? HttpDataSource.InvalidResponseCodeException)?.responseCode
                 val causeMsg = error.cause?.message?.take(60)
                 val shortUrl = lastPlayUrl.take(64)
@@ -1982,74 +2537,68 @@ private fun VodPlayerOverlay(
         }
     }
 
-    LaunchedEffect(episode.url) {
+    LaunchedEffect(currentLineIdx, safeEpisodeIdx, episode?.url) {
+        val ep = episode ?: return@LaunchedEffect
         playerError = null
         currentPosMs = pendingSeekMs
         durationMs = 0L
-        if (playback.site.type == 3) {
-            isResolving = true
-            resolvingText = "正在解析播放地址…"
-            val resolved = VodRepository.resolvePlayUrl(
-                site = playback.site,
-                flag = playback.line.name,
-                episodeUrl = episode.url,
-                allFlags = allLineNames,
-            )
-            resolved.onSuccess { playRes ->
-                lastPlayUrl = playRes.url
-                lastPlayParse = playRes.parse
-                if (playRes.url.isBlank()) {
+        availableQualities = emptyList()
+        activeQualityIdx = 0
+        triedQualityIndices = emptySet()
+        forcedHlsAttempted = false
+
+        isResolving = true
+        resolvingText = "正在解析播放地址…"
+        val resolved = VodRepository.resolvePlayUrl(
+            site = playback.site,
+            flag = currentLine.name,
+            episodeUrl = ep.url,
+            allFlags = allLineNames,
+            config = vodConfig,
+        )
+        resolved.onSuccess { playRes ->
+            lastPlayUrl = playRes.url
+            lastPlayParse = playRes.parse
+            if (playRes.url.isBlank()) {
+                isResolving = false
+                playerError = "未获取到有效播放地址"
+                return@onSuccess
+            }
+            val isDirectStream = playRes.url.contains(".m3u8", ignoreCase = true) ||
+                playRes.url.contains(".mp4", ignoreCase = true) ||
+                playRes.url.contains(".flv", ignoreCase = true) ||
+                playRes.url.contains(".mkv", ignoreCase = true) ||
+                playRes.url.contains("127.0.0.1:9978")
+
+            val finalResult = if (playRes.parse == 1 && !isDirectStream) {
+                resolvingText = "正在嗅探真实视频地址…"
+                val sniffed = WebViewSniffer.sniff(
+                    context = context,
+                    pageUrl = playRes.url,
+                    initialHeaders = playRes.headers,
+                    ads = vodConfig?.ads.orEmpty(),
+                    clickJs = playRes.click,
+                )
+                if (sniffed == null) {
                     isResolving = false
-                    playerError = "爬虫未返回有效播放地址"
+                    playerError = "网页嗅探超时（parse=1），未抓到视频流\n${playRes.url.take(64)}"
                     return@onSuccess
                 }
-                val isDirectStream = playRes.url.contains(".m3u8", ignoreCase = true) ||
-                    playRes.url.contains(".mp4", ignoreCase = true) ||
-                    playRes.url.contains(".flv", ignoreCase = true) ||
-                    playRes.url.contains(".mkv", ignoreCase = true) ||
-                    playRes.url.contains("127.0.0.1:9978")
-
-                val finalResult = if (playRes.parse == 1 && !isDirectStream) {
-                    resolvingText = "正在嗅探真实视频地址…"
-                    val sniffed = WebViewSniffer.sniff(
-                        context = context,
-                        pageUrl = playRes.url,
-                        initialHeaders = playRes.headers,
-                    )
-                    if (sniffed == null) {
-                        isResolving = false
-                        playerError = "网页嗅探超时（parse=1），未抓到视频流\n${playRes.url.take(64)}"
-                        return@onSuccess
-                    }
-                    lastPlayUrl = sniffed.url
-                    lastPlayParse = 0
-                    sniffed
-                } else {
-                    playRes
-                }
-
-                isResolving = false
-                val ua = finalResult.headers.entries
-                    .firstOrNull { it.key.equals("User-Agent", ignoreCase = true) }?.value
-                val otherHeaders = finalResult.headers
-                    .filterKeys { !it.equals("User-Agent", ignoreCase = true) }
-                httpFactory.setUserAgent(ua ?: "okhttp/3.12.11")
-                httpFactory.setDefaultRequestProperties(otherHeaders)
-                exoPlayer.setMediaItem(MediaItem.fromUri(finalResult.url))
-                exoPlayer.setPlaybackSpeed(playbackSpeed)
-                exoPlayer.prepare()
-            }.onFailure { ex ->
-                isResolving = false
-                playerError = "解析播放地址失败：${ex.message}"
+                lastPlayUrl = sniffed.url
+                lastPlayParse = 0
+                sniffed
+            } else {
+                availableQualities = playRes.extraUrls
+                activeQualityIdx = 0
+                triedQualityIndices = setOf(0)
+                playRes
             }
-        } else {
-            lastPlayUrl = episode.url
-            lastPlayParse = 0
-            httpFactory.setUserAgent("okhttp/3.12.11")
-            httpFactory.setDefaultRequestProperties(emptyMap())
-            exoPlayer.setMediaItem(MediaItem.fromUri(episode.url))
-            exoPlayer.setPlaybackSpeed(playbackSpeed)
-            exoPlayer.prepare()
+
+            isResolving = false
+            startExoPlayer(finalResult.url, finalResult.headers, forceHls = false)
+        }.onFailure { ex ->
+            isResolving = false
+            playerError = "解析播放地址失败：${ex.message}"
         }
     }
 
@@ -2058,7 +2607,7 @@ private fun VodPlayerOverlay(
     }
 
     // 每 2 秒刷新底部进度条，每 6 秒保存断点，并自动跳过片尾
-    LaunchedEffect(currentIdx, skipOutroSec) {
+    LaunchedEffect(currentLineIdx, currentIdx, skipOutroSec) {
         var tick = 0
         while (true) {
             delay(2_000L)
@@ -2066,8 +2615,9 @@ private fun VodPlayerOverlay(
             currentPosMs = exoPlayer.currentPosition.coerceAtLeast(0L)
             durationMs = exoPlayer.duration.coerceAtLeast(0L)
 
+            val line = activeLine()
             if (skipOutroSec > 0 && durationMs > 0L &&
-                currentIdx < playback.line.episodes.lastIndex &&
+                currentIdx < line.episodes.lastIndex &&
                 durationMs - currentPosMs in 1..(skipOutroSec * 1000L)
             ) {
                 pendingSeekMs = 0L
@@ -2090,12 +2640,17 @@ private fun VodPlayerOverlay(
         }
     }
 
+    val surfaceModifier = when (aspectMode) {
+        VodAspectMode.ORIGINAL -> Modifier.aspectRatio(videoAspectRatio)
+        VodAspectMode.FILL -> Modifier.fillMaxSize()
+        VodAspectMode.RATIO_16_9 -> Modifier.aspectRatio(16f / 9f)
+        VodAspectMode.RATIO_4_3 -> Modifier.aspectRatio(4f / 3f)
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black)
-            .focusable()
-            .focusOnLaunched()
             .captureBackKey {
                 if (showControlsDrawer) {
                     showControlsDrawer = false
@@ -2104,29 +2659,44 @@ private fun VodPlayerOverlay(
                     onClose()
                 }
             }
-            .handleKeyEvents(
-                onSelect = {
-                    if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
-                },
-                onUp = {
-                    showControlsDrawer = true
-                },
-                onLeft = {
-                    val target = (exoPlayer.currentPosition - 15_000L).coerceAtLeast(0L)
-                    exoPlayer.seekTo(target)
-                    currentPosMs = target
-                },
-                onRight = {
-                    val dur = exoPlayer.duration
-                    val target = exoPlayer.currentPosition + 15_000L
-                    val clamped = if (dur > 0) target.coerceAtMost(dur) else target
-                    exoPlayer.seekTo(clamped)
-                    currentPosMs = clamped
-                },
-            ),
+            .onPreviewKeyEvent { ev ->
+                if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                osdResetToken++
+                if (showControlsDrawer) return@onPreviewKeyEvent false
+                when (ev.key) {
+                    Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> {
+                        if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
+                        true
+                    }
+                    Key.DirectionUp, Key.Menu -> {
+                        showControlsDrawer = true
+                        true
+                    }
+                    Key.DirectionDown -> true
+                    Key.DirectionLeft -> {
+                        val target = (exoPlayer.currentPosition - 15_000L).coerceAtLeast(0L)
+                        exoPlayer.seekTo(target)
+                        currentPosMs = target
+                        true
+                    }
+                    Key.DirectionRight -> {
+                        val dur = exoPlayer.duration
+                        val target = exoPlayer.currentPosition + 15_000L
+                        val clamped = if (dur > 0) target.coerceAtMost(dur) else target
+                        exoPlayer.seekTo(clamped)
+                        currentPosMs = clamped
+                        true
+                    }
+                    else -> false
+                }
+            }
+            .focusRequester(playerFocusRequester)
+            .focusable(),
     ) {
         AndroidView(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .align(Alignment.Center)
+                .then(surfaceModifier),
             factory = { ctx ->
                 SurfaceView(ctx).also { sv ->
                     exoPlayer.setVideoSurfaceView(sv)
@@ -2176,55 +2746,84 @@ private fun VodPlayerOverlay(
                     color = Color.White.copy(alpha = 0.75f),
                 )
                 Text(
-                    text = "可按 ▲ 切换剧集，或按 返回 退出",
+                    text = "可按 ▲ 切换线路或剧集，或按 返回 退出",
                     style = MaterialTheme.typography.labelSmall,
                     color = Color.White.copy(alpha = 0.55f),
                 )
             }
         }
 
-        // 顶部标题栏
-        Row(
+        // 顶部标题栏（4 秒无操作自动隐藏）
+        AnimatedVisibility(
+            visible = osdVisible,
+            enter = fadeIn(),
+            exit = fadeOut(),
             modifier = Modifier
                 .align(Alignment.TopStart)
-                .fillMaxWidth()
-                .background(
-                    Brush.verticalGradient(
-                        0.0f to Color.Black.copy(alpha = 0.72f),
-                        1.0f to Color.Transparent,
-                    )
-                )
-                .padding(horizontal = 24.dp, vertical = 16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                .fillMaxWidth(),
         ) {
-            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null, tint = Color.White)
-            Text(
-                text = "${playback.detail.name} · ${episode.name}",
-                style = MaterialTheme.typography.titleMedium,
-                color = Color.White,
-            )
-            if (playbackSpeed != 1.0f) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(
+                        Brush.verticalGradient(
+                            0.0f to Color.Black.copy(alpha = 0.72f),
+                            1.0f to Color.Transparent,
+                        )
+                    )
+                    .padding(horizontal = 24.dp, vertical = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null, tint = Color.White)
                 Text(
-                    text = "${playbackSpeed}x",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = Color(0xFF60A5FA),
+                    text = "${playback.detail.name} · ${episode?.name.orEmpty()}",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = Color.White,
+                )
+                if (lines.size > 1) {
+                    Text(
+                        text = currentLine.name,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Color.White.copy(alpha = 0.65f),
+                    )
+                }
+                val currentQualityLabel = availableQualities.getOrNull(activeQualityIdx)?.first
+                if (availableQualities.size > 1 && !currentQualityLabel.isNullOrBlank()) {
+                    Text(
+                        text = currentQualityLabel,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Color(0xFF93C5FD),
+                    )
+                }
+                if (playbackSpeed != 1.0f) {
+                    Text(
+                        text = "${playbackSpeed}x",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Color(0xFF60A5FA),
+                    )
+                }
+                Spacer(modifier = Modifier.weight(1f))
+                Text(
+                    text = "▲ 设置/线路/选集 · OK 暂停 · ◀▶ ±15s · 返回 退出",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = LocalContentColor.current.copy(alpha = 0.72f),
                 )
             }
-            Spacer(modifier = Modifier.weight(1f))
-            Text(
-                text = "▲ 选集/倍速/片头尾 · OK 暂停 · ◀▶ ±15s · 返回 退出",
-                style = MaterialTheme.typography.labelSmall,
-                color = LocalContentColor.current.copy(alpha = 0.72f),
-            )
         }
 
-        // 底部可视化播放进度条
-        if (durationMs > 0L) {
-            val ratio = (currentPosMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+        // 底部可视化播放进度条（4 秒无操作自动隐藏）
+        AnimatedVisibility(
+            visible = osdVisible && durationMs > 0L,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .fillMaxWidth(),
+        ) {
+            val ratio = if (durationMs > 0L) (currentPosMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
             Column(
                 modifier = Modifier
-                    .align(Alignment.BottomStart)
                     .fillMaxWidth()
                     .background(
                         Brush.verticalGradient(
@@ -2260,8 +2859,10 @@ private fun VodPlayerOverlay(
             }
         }
 
-        // 播中控制抽屉（倍速 / 跳过片头 / 跳过片尾 / 切集）
+        // 播中控制抽屉（线路 / 画质 / 画面比例 / 倍速 / 跳过片头尾 / 切集）
         if (showControlsDrawer) {
+            val hasLinesSection = lines.size > 1
+            val hasQualitySection = availableQualities.size > 1
             Drawer(
                 position = DrawerPosition.End,
                 onDismissRequest = { showControlsDrawer = false },
@@ -2282,6 +2883,66 @@ private fun VodPlayerOverlay(
                         .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
+                    if (hasLinesSection) {
+                        Text("播放线路", style = MaterialTheme.typography.labelLarge)
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            itemsIndexed(lines) { lIdx, line ->
+                                GlassPillTab(
+                                    modifier = if (lIdx == currentLineIdx) Modifier.focusOnLaunched() else Modifier,
+                                    title = line.name,
+                                    isSelected = lIdx == currentLineIdx,
+                                    onClick = {
+                                        if (lIdx != currentLineIdx) {
+                                            pendingSeekMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+                                            currentLineIdx = lIdx
+                                            currentIdx = safeEpisodeIdx.coerceIn(0, line.episodes.lastIndex.coerceAtLeast(0))
+                                            onLineChanged(lIdx)
+                                        }
+                                        showControlsDrawer = false
+                                    },
+                                )
+                            }
+                        }
+                    }
+
+                    if (hasQualitySection) {
+                        Text("清晰度 / 多路地址", style = MaterialTheme.typography.labelLarge)
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            itemsIndexed(availableQualities) { qIdx, (label, qUrl) ->
+                                GlassPillTab(
+                                    modifier = if (!hasLinesSection && qIdx == activeQualityIdx) Modifier.focusOnLaunched() else Modifier,
+                                    title = label,
+                                    isSelected = qIdx == activeQualityIdx,
+                                    onClick = {
+                                        if (qIdx != activeQualityIdx && qUrl.isNotBlank()) {
+                                            pendingSeekMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+                                            activeQualityIdx = qIdx
+                                            triedQualityIndices = setOf(qIdx)
+                                            forcedHlsAttempted = false
+                                            playerError = null
+                                            startExoPlayer(qUrl, activePlayHeaders, forceHls = false)
+                                        }
+                                        showControlsDrawer = false
+                                    },
+                                )
+                            }
+                        }
+                    }
+
+                    Text("画面比例", style = MaterialTheme.typography.labelLarge)
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        itemsIndexed(VodAspectMode.entries) { _, mode ->
+                            GlassPillTab(
+                                modifier = if (!hasLinesSection && !hasQualitySection && mode == aspectMode) {
+                                    Modifier.focusOnLaunched()
+                                } else Modifier,
+                                title = mode.label,
+                                isSelected = aspectMode == mode,
+                                onClick = { aspectMode = mode },
+                            )
+                        }
+                    }
+
                     Text("播放倍速", style = MaterialTheme.typography.labelLarge)
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         itemsIndexed(SPEED_OPTIONS) { _, speed ->
@@ -2321,18 +2982,18 @@ private fun VodPlayerOverlay(
                         }
                     }
 
-                    Text("切换剧集（${playback.line.episodes.size} 集）", style = MaterialTheme.typography.labelLarge)
-                    playback.line.episodes.chunked(4).forEachIndexed { rowIdx, rowEps ->
+                    Text("切换剧集（${currentLine.episodes.size} 集）", style = MaterialTheme.typography.labelLarge)
+                    currentLine.episodes.chunked(4).forEachIndexed { rowIdx, rowEps ->
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             rowEps.forEachIndexed { colIdx, ep ->
                                 val epIdx = rowIdx * 4 + colIdx
-                                val isCur = epIdx == currentIdx
+                                val isCur = epIdx == safeEpisodeIdx
                                 Surface(
                                     onClick = {
-                                        if (epIdx != currentIdx) {
+                                        if (epIdx != safeEpisodeIdx) {
                                             pendingSeekMs = 0L
                                             currentIdx = epIdx
                                         }
@@ -2341,7 +3002,7 @@ private fun VodPlayerOverlay(
                                     modifier = Modifier
                                         .weight(1f)
                                         .handleKeyEvents(onSelect = {
-                                            if (epIdx != currentIdx) {
+                                            if (epIdx != safeEpisodeIdx) {
                                                 pendingSeekMs = 0L
                                                 currentIdx = epIdx
                                             }

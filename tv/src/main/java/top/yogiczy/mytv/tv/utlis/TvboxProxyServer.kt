@@ -14,8 +14,10 @@ import java.io.InputStream
 /**
  * 内置 TVBox 本地代理服务（监听 127.0.0.1:9978）。
  *
- * 用于承接 type=3 spider JAR 返回的 `http://127.0.0.1:9978/proxy?...` 请求，
- * 回调 JAR 内的 `Proxy.proxy(Map)` 或 `Spider.proxyLocal(Map)` 完成分片解密与转发。
+ * 完整支持：
+ * - `GET /proxy?do=ck` 健康检查（CatVod `Proxy.init()` 必须返回 `200 "ok"`）
+ * - `GET / POST /proxy?...` 回调 JAR 的 `Proxy.proxy(Map)` 或 `Spider.proxyLocal(Map)`
+ * - 响应状态码、Content-Type、额外 Header（如 302 Location）及 `InputStream` 流式转发
  */
 object TvboxProxyServer : Loggable() {
     const val PROXY_PORT = 9978
@@ -31,6 +33,9 @@ object TvboxProxyServer : Loggable() {
                 val server = AsyncHttpServer()
                 server.listen(AsyncServer.getDefault(), PROXY_PORT)
                 server.get("/proxy") { request, response ->
+                    handleProxy(request, response)
+                }
+                server.post("/proxy") { request, response ->
                     handleProxy(request, response)
                 }
                 log.i("TVBox 本地代理服务已启动: http://127.0.0.1:$PROXY_PORT")
@@ -53,6 +58,26 @@ object TvboxProxyServer : Loggable() {
             }
         }
 
+        // CatVod / FongMi 约定：`GET /proxy?do=ck` 用于检测 9978 宿主代理是否存活
+        if (params["do"].equals("ck", ignoreCase = true)) {
+            response.code(200)
+            response.headers.set("Access-Control-Allow-Origin", "*")
+            response.send("text/plain", "ok")
+            return
+        }
+
+        // 将请求头一并透传给 spider（部分爬虫需要 Range / User-Agent / Cookie）
+        val hdrs = request.headers?.multiMap
+        if (hdrs != null) {
+            for (k in hdrs.keys) {
+                val v = hdrs.getString(k)
+                val lk = k.lowercase()
+                if (k.isNotBlank() && !v.isNullOrBlank() && !params.containsKey(lk)) {
+                    params[lk] = v
+                }
+            }
+        }
+
         CoroutineScope(Dispatchers.IO).launch {
             try {
                 val result = SpiderLoader.proxyLocal(params)
@@ -65,7 +90,7 @@ object TvboxProxyServer : Loggable() {
                 val statusCode = (result[0] as? Int) ?: 200
                 val contentType = (result[1] as? String)?.ifBlank { "application/octet-stream" }
                     ?: "application/octet-stream"
-                val bodyStream = result[2] as? InputStream
+                val body = result[2]
                 val extraHeaders = result.getOrNull(3) as? Map<*, *>
 
                 response.code(statusCode)
@@ -76,11 +101,21 @@ object TvboxProxyServer : Loggable() {
                     }
                 }
 
-                if (bodyStream != null) {
-                    val bytes = bodyStream.use { it.readBytes() }
-                    response.send(contentType, bytes)
-                } else {
-                    response.send(contentType, "")
+                when (body) {
+                    is InputStream -> {
+                        val available = runCatching { body.available() }.getOrDefault(-1)
+                        response.headers.set("Content-Type", contentType)
+                        if (available > 0) {
+                            response.sendStream(body, available.toLong())
+                        } else {
+                            // 对于未知长度流，分块或直接缓冲转发（避免 available==0 截断）
+                            val bytes = body.use { it.readBytes() }
+                            response.send(contentType, bytes)
+                        }
+                    }
+                    is ByteArray -> response.send(contentType, body)
+                    is String -> response.send(contentType, body)
+                    else -> response.send(contentType, "")
                 }
             } catch (ex: Exception) {
                 log.e("TVBox 本地代理处理失败: ${ex.message}", ex)

@@ -48,19 +48,19 @@ object SpiderLoader {
         appContext = context.applicationContext
     }
 
-    suspend fun homeContent(site: VodSite, filter: Boolean = false): String =
+    suspend fun homeContent(site: VodSite, filter: Boolean = true): String =
         withContext(Dispatchers.IO) {
             val spider = getOrCreateSpider(site)
             val method = findMethod(spider.javaClass, "homeContent", Boolean::class.javaPrimitiveType)
                 ?: throw IOException("爬虫不支持 homeContent: ${site.api}")
-            (method.invoke(spider, filter) as? String).orEmpty()
+            invokeSpiderString(method, spider, filter)
         }
 
     suspend fun homeVideoContent(site: VodSite): String =
         withContext(Dispatchers.IO) {
             val spider = getOrCreateSpider(site)
             val method = findMethod(spider.javaClass, "homeVideoContent") ?: return@withContext ""
-            (method.invoke(spider) as? String).orEmpty()
+            invokeSpiderString(method, spider)
         }
 
     suspend fun categoryContent(
@@ -79,7 +79,7 @@ object SpiderLoader {
             Boolean::class.javaPrimitiveType,
             HashMap::class.java,
         ) ?: throw IOException("爬虫不支持 categoryContent: ${site.api}")
-        (method.invoke(spider, tid, pg, filter, extend) as? String).orEmpty()
+        invokeSpiderString(method, spider, tid, pg, filter, extend)
     }
 
     suspend fun detailContent(site: VodSite, vodId: String): String =
@@ -87,7 +87,7 @@ object SpiderLoader {
             val spider = getOrCreateSpider(site)
             val method = findMethod(spider.javaClass, "detailContent", List::class.java)
                 ?: throw IOException("爬虫不支持 detailContent: ${site.api}")
-            (method.invoke(spider, ArrayList(listOf(vodId))) as? String).orEmpty()
+            invokeSpiderString(method, spider, ArrayList(listOf(vodId)))
         }
 
     suspend fun searchContent(site: VodSite, keyword: String, quick: Boolean = false): String =
@@ -100,7 +100,7 @@ object SpiderLoader {
                 Boolean::class.javaPrimitiveType,
             )
             if (m1 != null) {
-                return@withContext (m1.invoke(spider, keyword, quick) as? String).orEmpty()
+                return@withContext invokeSpiderString(m1, spider, keyword, quick)
             }
             val m2 = findMethod(
                 spider.javaClass,
@@ -110,7 +110,7 @@ object SpiderLoader {
                 String::class.java,
             )
             if (m2 != null) {
-                return@withContext (m2.invoke(spider, keyword, quick, "1") as? String).orEmpty()
+                return@withContext invokeSpiderString(m2, spider, keyword, quick, "1")
             }
             throw IOException("爬虫不支持 searchContent: ${site.api}")
         }
@@ -129,7 +129,7 @@ object SpiderLoader {
             String::class.java,
             List::class.java,
         ) ?: throw IOException("爬虫不支持 playerContent: ${site.api}")
-        (method.invoke(spider, flag, id, ArrayList(flags)) as? String).orEmpty()
+        invokeSpiderString(method, spider, flag, id, ArrayList(flags))
     }
 
     /**
@@ -258,6 +258,12 @@ object SpiderLoader {
                 }
             }
 
+            // 初始化 Proxy 端口（兼容部分 JAR 通过 Proxy.init() / Proxy.setPort() 探活 9978）
+            runCatching {
+                val proxyCls = loader.loadClass("${SPIDER_PKG}Proxy")
+                findMethod(proxyCls, "init")?.invoke(null)
+            }
+
             classLoaders[jarUrl] = loader
             loader
         }
@@ -371,6 +377,15 @@ object SpiderLoader {
             }
         }
         return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    private fun invokeSpiderString(method: Method, target: Any, vararg args: Any?): String {
+        return try {
+            (method.invoke(target, *args) as? String).orEmpty()
+        } catch (ex: java.lang.reflect.InvocationTargetException) {
+            val cause = ex.targetException ?: ex
+            throw IOException(cause.message ?: cause.javaClass.simpleName, cause)
+        }
     }
 
     private fun findMethod(cls: Class<*>, name: String, vararg params: Class<*>?): Method? {

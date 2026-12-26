@@ -11,8 +11,11 @@ data class VodSite(
     val api: String = "",
     val type: Int = 1,
     val searchable: Boolean = true,
+    val changeable: Boolean = true,
     val ext: String = "",
     val jar: String = "",
+    val categories: List<String> = emptyList(),
+    val header: Map<String, String> = emptyMap(),
 )
 
 @Immutable
@@ -22,11 +25,31 @@ data class VodRepoEntry(
 )
 
 @Immutable
+data class VodParse(
+    val name: String,
+    val type: Int = 0, // 0 = WebView 网页解析, 1 = JSON API 解析, 2/3 = 聚合
+    val url: String,
+    val headers: Map<String, String> = emptyMap(),
+    val flags: List<String> = emptyList(),
+)
+
+@Immutable
+data class VodRule(
+    val name: String = "",
+    val hosts: List<String> = emptyList(),
+    val regex: List<String> = emptyList(),
+)
+
+@Immutable
 data class VodConfig(
     val sourceUrl: String = "",
     val spider: String = "",
     val sites: List<VodSite> = emptyList(),
     val repoEntries: List<VodRepoEntry> = emptyList(),
+    val parses: List<VodParse> = emptyList(),
+    val flags: List<String> = emptyList(),
+    val rules: List<VodRule> = emptyList(),
+    val ads: List<String> = emptyList(),
     val skippedSpiderCount: Int = 0,
     val liveUrlCount: Int = 0,
 )
@@ -35,6 +58,19 @@ data class VodConfig(
 data class VodCategory(
     val id: String,
     val name: String,
+)
+
+@Immutable
+data class VodFilterOption(
+    val name: String,
+    val value: String,
+)
+
+@Immutable
+data class VodFilterGroup(
+    val key: String,
+    val name: String,
+    val options: List<VodFilterOption>,
 )
 
 @Immutable
@@ -77,6 +113,7 @@ data class VodDetail(
 data class VodHomeResult(
     val categories: List<VodCategory>,
     val items: List<VodItem>,
+    val filters: Map<String, List<VodFilterGroup>> = emptyMap(),
 )
 
 @Immutable
@@ -91,6 +128,9 @@ data class VodPlayResult(
     val url: String,
     val headers: Map<String, String> = emptyMap(),
     val parse: Int = 0,
+    val jx: Int = 0,
+    val click: String = "",
+    val extraUrls: List<Pair<String, String>> = emptyList(),
 )
 
 @Serializable
@@ -135,4 +175,3 @@ data class VodSearchResult(
     val site: VodSite,
     val item: VodItem,
 )
-
