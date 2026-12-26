@@ -1,10 +1,12 @@
 package top.yogiczy.mytv.tv.ui.screens.vod
 
 import android.view.SurfaceView
+import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -414,6 +416,17 @@ fun VodScreen(
     }
 
     val anyDrawerOpen = showSearchDrawer || showHistoryDrawer || showFavoriteDrawer || showSourceDrawer
+
+    BackHandler {
+        when {
+            showSearchDrawer -> showSearchDrawer = false
+            showHistoryDrawer -> showHistoryDrawer = false
+            showFavoriteDrawer -> showFavoriteDrawer = false
+            showSourceDrawer -> showSourceDrawer = false
+            activeDetail != null -> activeDetail = null
+            else -> onSwitchToLive()
+        }
+    }
 
     Box(
         modifier = modifier
@@ -1359,6 +1372,8 @@ private fun VodDetailPage(
     val canResume = savedHistory != null && savedHistory.positionMs > 0L &&
         matchedHistoryLine != null && savedHistory.episodeIdx in matchedHistoryLine.episodes.indices
 
+    BackHandler { onBack() }
+
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -1893,10 +1908,20 @@ private fun VodPlayerOverlay(
         }
     }
 
+    BackHandler {
+        if (showControlsDrawer) {
+            showControlsDrawer = false
+        } else {
+            saveProgress()
+            onClose()
+        }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black)
+            .focusable()
             .focusOnLaunched()
             .captureBackKey {
                 if (showControlsDrawer) {
