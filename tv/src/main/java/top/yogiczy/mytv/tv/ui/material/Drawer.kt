@@ -67,9 +67,9 @@ fun Drawer(
                 .clip(drawerShape)
                 .background(
                     brush = Brush.linearGradient(
-                        0.0f to Color(0xFF131D31).copy(alpha = 0.95f),
-                        0.35f to Color(0xFF0F172A).copy(alpha = 0.96f),
-                        1.0f to Color(0xFF090F1D).copy(alpha = 0.98f),
+                        0.0f to Color(0xFF131D31),
+                        0.35f to Color(0xFF0E1626),
+                        1.0f to Color(0xFF090F1D),
                     ),
                     shape = drawerShape,
                 )

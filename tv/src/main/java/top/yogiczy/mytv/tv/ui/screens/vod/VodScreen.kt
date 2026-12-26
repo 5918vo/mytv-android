@@ -246,10 +246,14 @@ fun VodScreen(
     val favoriteListState = rememberLazyListState()
 
     var returnDrawerAfterDetail by remember { mutableStateOf<String?>(null) }
+    var drawerOpenedFrom by remember { mutableStateOf<String?>(null) }
+    var vodToastMessage by remember { mutableStateOf<String?>(null) }
     var showSourceDrawer by remember { mutableStateOf(false) }
     var repoEntries by remember { mutableStateOf<List<VodRepoEntry>>(emptyList()) }
 
-    var historyList by remember { mutableStateOf(Configs.vodHistoryList) }
+    var historyList by remember {
+        mutableStateOf(Configs.vodHistoryList.filter { it.vodName.isNotBlank() })
+    }
     var favoriteList by remember { mutableStateOf(Configs.vodFavoriteList) }
     var sourceList by remember { mutableStateOf(Configs.vodSourceList) }
     var emptySiteKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
@@ -257,6 +261,21 @@ fun VodScreen(
     var loadJob by remember { mutableStateOf<Job?>(null) }
     var listJob by remember { mutableStateOf<Job?>(null) }
     val posterGridState = rememberLazyGridState()
+
+    fun refreshValidHistory() {
+        val cleaned = Configs.vodHistoryList.filter { it.vodName.isNotBlank() }
+        if (cleaned.size != Configs.vodHistoryList.size) {
+            Configs.vodHistoryList = cleaned
+        }
+        historyList = cleaned
+    }
+
+    LaunchedEffect(vodToastMessage) {
+        if (vodToastMessage != null) {
+            delay(3_500L)
+            vodToastMessage = null
+        }
+    }
 
     fun runSearch(targetKeyword: String = searchQuery, excludeKey: String? = null) {
         val q = targetKeyword.trim()
@@ -292,9 +311,11 @@ fun VodScreen(
         keyword: String = "",
         excludeSiteKey: String? = null,
         autoSearch: Boolean = false,
+        openedFrom: String = "search",
     ) {
         val trimmed = keyword.trim()
         returnDrawerAfterDetail = null
+        drawerOpenedFrom = openedFrom
         showSiteMenuDrawer = false
         showFilterDrawer = false
         showHistoryDrawer = false
@@ -321,7 +342,7 @@ fun VodScreen(
                 showFavoriteDrawer = true
             }
             "history" -> {
-                historyList = Configs.vodHistoryList
+                refreshValidHistory()
                 showHistoryDrawer = true
             }
         }
@@ -463,6 +484,7 @@ fun VodScreen(
                 keyword = fallbackName,
                 excludeSiteKey = site.key,
                 autoSearch = true,
+                openedFrom = "poster",
             )
             return
         }
@@ -478,6 +500,7 @@ fun VodScreen(
                             keyword = searchTitle,
                             excludeSiteKey = site.key,
                             autoSearch = true,
+                            openedFrom = "poster",
                         )
                         return@onSuccess
                     }
@@ -491,10 +514,11 @@ fun VodScreen(
                         keyword = fallbackName,
                         excludeSiteKey = site.key,
                         autoSearch = true,
+                        openedFrom = "poster",
                     )
                 } else {
                     val msg = "获取详情失败：${ex.message}"
-                    Snackbar.show(msg, type = SnackbarType.ERROR)
+                    vodToastMessage = msg
                     if (fromDrawer != null) {
                         restoreDrawer(fromDrawer)
                     }
@@ -512,8 +536,8 @@ fun VodScreen(
             ext = history.siteExt,
             jar = history.siteJar,
         )
-        showHistoryDrawer = false
         detailLoading = true
+        showHistoryDrawer = false
         coroutineScope.launch {
             val res = VodRepository.fetchDetail(site, history.vodId)
             detailLoading = false
@@ -535,7 +559,7 @@ fun VodScreen(
                 }
             }.onFailure { ex ->
                 val msg = "恢复播放失败：${ex.message}"
-                Snackbar.show(msg, type = SnackbarType.ERROR)
+                vodToastMessage = msg
                 if (fromDrawer != null) {
                     restoreDrawer(fromDrawer)
                 }
@@ -544,6 +568,7 @@ fun VodScreen(
     }
 
     LaunchedEffect(Unit) {
+        refreshValidHistory()
         reloadAll()
     }
 
@@ -604,6 +629,9 @@ fun VodScreen(
     val categoryListState = rememberLazyListState()
     val siteSelectorRequester = remember { FocusRequester() }
     val searchBtnRequester = remember { FocusRequester() }
+    val favoriteBtnRequester = remember { FocusRequester() }
+    val historyBtnRequester = remember { FocusRequester() }
+    val sourceBtnRequester = remember { FocusRequester() }
     val firstPosterRequester = remember { FocusRequester() }
     val catRequesters = remember(visibleCategories.size) { List(visibleCategories.size) { FocusRequester() } }
     var lastFocusedCatIdx by remember { mutableIntStateOf(0) }
@@ -707,11 +735,11 @@ fun VodScreen(
         VodPlayerOverlay(
             playback = playback,
             vodConfig = vodConfig,
-            onHistoryUpdated = { historyList = Configs.vodHistoryList },
+            onHistoryUpdated = { refreshValidHistory() },
             onLineChanged = { activeLineIdx = it },
             onClose = {
                 activePlayback = null
-                historyList = Configs.vodHistoryList
+                refreshValidHistory()
                 if (activeDetail == null && returnDrawerAfterDetail != null) {
                     val target = returnDrawerAfterDetail
                     returnDrawerAfterDetail = null
@@ -799,7 +827,7 @@ fun VodScreen(
     ) {
         val currentDrawer = when {
             showSiteMenuDrawer -> "site"
-            showFilterDrawer -> "filter"
+            showFilterDrawer -> "category"
             showSearchDrawer -> "search"
             showHistoryDrawer -> "history"
             showFavoriteDrawer -> "favorite"
@@ -808,13 +836,18 @@ fun VodScreen(
         }
         if (currentDrawer != null) {
             lastDrawerType = currentDrawer
-        } else if (lastDrawerType != null) {
-            val closed = lastDrawerType
+        } else if (lastDrawerType != null && !detailLoading) {
+            val origin = drawerOpenedFrom ?: lastDrawerType
             lastDrawerType = null
+            drawerOpenedFrom = null
             delay(30)
-            when {
-                closed == "site" && currentSite != null -> siteSelectorRequester.saveRequestFocus()
-                closed == "filter" && visibleCategories.isNotEmpty() -> focusCategoriesBand()
+            when (origin) {
+                "site" -> if (currentSite != null) siteSelectorRequester.saveRequestFocus() else searchBtnRequester.saveRequestFocus()
+                "category" -> if (visibleCategories.isNotEmpty()) focusCategoriesBand() else focusTopBar()
+                "poster" -> if (items.isNotEmpty() && !isLoading) focusPosterGrid() else focusTopBar()
+                "favorite" -> favoriteBtnRequester.saveRequestFocus()
+                "history" -> historyBtnRequester.saveRequestFocus()
+                "source" -> sourceBtnRequester.saveRequestFocus()
                 else -> searchBtnRequester.saveRequestFocus()
             }
         }
@@ -918,6 +951,7 @@ fun VodScreen(
                                 },
                             onClick = {
                                 if (sites.isNotEmpty()) {
+                                    drawerOpenedFrom = "site"
                                     showSiteMenuDrawer = true
                                 }
                             },
@@ -950,9 +984,17 @@ fun VodScreen(
                         icon = Icons.Default.Search,
                         label = "搜索",
                         borderless = true,
-                        onClick = { openSearch(keyword = "", excludeSiteKey = null, autoSearch = false) },
+                        onClick = {
+                            openSearch(
+                                keyword = "",
+                                excludeSiteKey = null,
+                                autoSearch = false,
+                                openedFrom = "search",
+                            )
+                        },
                     )
                     GlassActionButton(
+                        modifier = Modifier.focusRequester(favoriteBtnRequester),
                         icon = Icons.Default.Favorite,
                         label = "收藏",
                         borderless = true,
@@ -960,26 +1002,31 @@ fun VodScreen(
                             favoriteList = Configs.vodFavoriteList
                             lastSelectedFavoriteIdx = -1
                             returnDrawerAfterDetail = null
+                            drawerOpenedFrom = "favorite"
                             showFavoriteDrawer = true
                         },
                     )
                     GlassActionButton(
+                        modifier = Modifier.focusRequester(historyBtnRequester),
                         icon = Icons.Default.History,
                         label = "历史",
                         borderless = true,
                         onClick = {
-                            historyList = Configs.vodHistoryList
+                            refreshValidHistory()
                             lastSelectedHistoryIdx = -1
                             returnDrawerAfterDetail = null
+                            drawerOpenedFrom = "history"
                             showHistoryDrawer = true
                         },
                     )
                     GlassActionButton(
+                        modifier = Modifier.focusRequester(sourceBtnRequester),
                         icon = Icons.Default.SwapHoriz,
                         label = "换源",
                         borderless = true,
                         onClick = {
                             sourceList = Configs.vodSourceList
+                            drawerOpenedFrom = "source"
                             showSourceDrawer = true
                         },
                     )
@@ -1048,6 +1095,7 @@ fun VodScreen(
                             onClick = {
                                 if (isCatSelected) {
                                     if (activeFilterGroups.isNotEmpty()) {
+                                        drawerOpenedFrom = "category"
                                         showFilterDrawer = true
                                     }
                                 } else {
@@ -1140,6 +1188,7 @@ fun VodScreen(
                                                 keyword = item.name,
                                                 excludeSiteKey = site.key,
                                                 autoSearch = true,
+                                                openedFrom = "poster",
                                             )
                                         } else {
                                             openDetail(
@@ -1319,6 +1368,7 @@ fun VodScreen(
                     onSearch = { runSearch(searchQuery, excludeKey = null) },
                     onItemSelected = { idx, site, item ->
                         lastSelectedSearchIdx = idx
+                        detailLoading = true
                         showSearchDrawer = false
                         openDetail(
                             site = site,
@@ -1345,6 +1395,7 @@ fun VodScreen(
                     initialFocusIdx = lastSelectedFavoriteIdx,
                     onOpen = { idx, fav ->
                         lastSelectedFavoriteIdx = idx
+                        detailLoading = true
                         showFavoriteDrawer = false
                         openDetail(
                             site = VodSite(
@@ -1419,6 +1470,35 @@ fun VodScreen(
                         showSourceDrawer = false
                         reloadAll(selected, keepSubRepos = false)
                     },
+                )
+            }
+        }
+
+        // 顶部居中错误提示横幅（位于所有抽屉之上，不被遮罩压暗或遮挡底部列表）
+        AnimatedVisibility(
+            visible = vodToastMessage != null,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = 72.dp)
+                .zIndex(20f),
+        ) {
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(Color(0xFF7F1D1D).copy(alpha = 0.96f))
+                    .border(1.dp, Color(0xFFFCA5A5).copy(alpha = 0.45f), RoundedCornerShape(50))
+                    .padding(horizontal = 18.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = vodToastMessage.orEmpty(),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Color.White,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }
@@ -1741,6 +1821,7 @@ private fun VodSearchDrawerContent(
 
         LazyColumn(
             state = listState,
+            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             itemsIndexed(
@@ -1754,6 +1835,7 @@ private fun VodSearchDrawerContent(
                         .fillMaxWidth()
                         .then(if (idx == validFocusIdx) Modifier.focusOnLaunched() else Modifier),
                     shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(10.dp)),
+                    scale = ClickableSurfaceDefaults.scale(focusedScale = 1.02f),
                     colors = ClickableSurfaceDefaults.colors(
                         containerColor = Color.White.copy(alpha = 0.08f),
                         contentColor = Color.White,
@@ -1808,6 +1890,7 @@ private fun VodFavoriteDrawerContent(
 
         LazyColumn(
             state = listState,
+            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             itemsIndexed(
@@ -1823,6 +1906,7 @@ private fun VodFavoriteDrawerContent(
                             onLongSelect = { onRemove(fav) },
                         ),
                     shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(10.dp)),
+                    scale = ClickableSurfaceDefaults.scale(focusedScale = 1.02f),
                     colors = ClickableSurfaceDefaults.colors(
                         containerColor = Color.White.copy(alpha = 0.08f),
                         contentColor = Color.White,
@@ -1879,6 +1963,7 @@ private fun VodHistoryDrawerContent(
 
         LazyColumn(
             state = listState,
+            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             itemsIndexed(historyList, key = { idx, h -> "${idx}_${h.siteApi}_${h.vodId}" }) { idx, h ->
@@ -1892,6 +1977,7 @@ private fun VodHistoryDrawerContent(
                         .fillMaxWidth()
                         .then(if (idx == focusIdx) Modifier.focusOnLaunched() else Modifier),
                     shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(10.dp)),
+                    scale = ClickableSurfaceDefaults.scale(focusedScale = 1.02f),
                     colors = ClickableSurfaceDefaults.colors(
                         containerColor = Color.White.copy(alpha = 0.08f),
                         contentColor = Color.White,
@@ -1974,7 +2060,10 @@ private fun VodSourceDrawerContent(
             )
         }
 
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        LazyColumn(
+            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
             if (repoEntries.isNotEmpty()) {
                 item(key = "header_sub") {
                     Text(
@@ -1992,6 +2081,7 @@ private fun VodSourceDrawerContent(
                             .fillMaxWidth()
                             .then(if (idx == 0) Modifier.focusOnLaunched() else Modifier),
                         shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(10.dp)),
+                        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.02f),
                         colors = ClickableSurfaceDefaults.colors(
                             containerColor = if (isSelected) Color(0xFF2563EB).copy(alpha = 0.45f) else Color.White.copy(alpha = 0.1f),
                             contentColor = Color.White,
@@ -2035,6 +2125,7 @@ private fun VodSourceDrawerContent(
                         .fillMaxWidth()
                         .then(if (repoEntries.isEmpty() && idx == 0) Modifier.focusOnLaunched() else Modifier),
                     shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(10.dp)),
+                    scale = ClickableSurfaceDefaults.scale(focusedScale = 1.02f),
                     colors = ClickableSurfaceDefaults.colors(
                         containerColor = if (isSelected) Color(0xFF2563EB).copy(alpha = 0.45f) else Color.White.copy(alpha = 0.08f),
                         contentColor = Color.White,
@@ -2271,6 +2362,7 @@ private fun VodPosterCard(
     }
 }
 
+@kotlin.OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun VodDetailPage(
     modifier: Modifier = Modifier,
@@ -2621,22 +2713,22 @@ private fun VodDetailPage(
                             }
                         }
 
-                        val columns = 8
-                        visibleEpisodes.chunked(columns).forEachIndexed { rowIdx, rowEpisodes ->
-                            Row(
+                        val hasLongEpisodeNames = visibleEpisodes.any { it.name.length > 10 }
+                        if (hasLongEpisodeNames) {
+                            FlowRow(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
-                                rowEpisodes.forEachIndexed { colIdx, ep ->
-                                    val epIdx = startIdx + rowIdx * columns + colIdx
+                                visibleEpisodes.forEachIndexed { localIdx, ep ->
+                                    val epIdx = startIdx + localIdx
                                     val isLastWatched = savedHistory?.lineName == line.name &&
                                         savedHistory.episodeIdx == epIdx
                                     Surface(
                                         onClick = { onEpisodeSelected(line, epIdx, 0L) },
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .handleKeyEvents(onSelect = { onEpisodeSelected(line, epIdx, 0L) }),
+                                        modifier = Modifier.widthIn(min = 96.dp, max = 340.dp),
                                         shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(10.dp)),
+                                        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.03f),
                                         colors = ClickableSurfaceDefaults.colors(
                                             containerColor = if (isLastWatched) Color(0x4060A5FA) else Color.White.copy(alpha = 0.12f),
                                             contentColor = Color.White,
@@ -2656,14 +2748,58 @@ private fun VodDetailPage(
                                         Text(
                                             text = ep.name,
                                             style = MaterialTheme.typography.labelMedium,
-                                            maxLines = 1,
+                                            maxLines = 2,
                                             overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                                         )
                                     }
                                 }
-                                repeat(columns - rowEpisodes.size) {
-                                    Spacer(modifier = Modifier.weight(1f))
+                            }
+                        } else {
+                            val columns = 8
+                            visibleEpisodes.chunked(columns).forEachIndexed { rowIdx, rowEpisodes ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    rowEpisodes.forEachIndexed { colIdx, ep ->
+                                        val epIdx = startIdx + rowIdx * columns + colIdx
+                                        val isLastWatched = savedHistory?.lineName == line.name &&
+                                            savedHistory.episodeIdx == epIdx
+                                        Surface(
+                                            onClick = { onEpisodeSelected(line, epIdx, 0L) },
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .handleKeyEvents(onSelect = { onEpisodeSelected(line, epIdx, 0L) }),
+                                            shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(10.dp)),
+                                            colors = ClickableSurfaceDefaults.colors(
+                                                containerColor = if (isLastWatched) Color(0x4060A5FA) else Color.White.copy(alpha = 0.12f),
+                                                contentColor = Color.White,
+                                                focusedContainerColor = Color.White.copy(alpha = 0.95f),
+                                                focusedContentColor = Color.Black,
+                                            ),
+                                            border = ClickableSurfaceDefaults.border(
+                                                border = Border(
+                                                    BorderStroke(
+                                                        1.dp,
+                                                        if (isLastWatched) Color(0xFF60A5FA) else Color.White.copy(alpha = 0.16f),
+                                                    )
+                                                ),
+                                                focusedBorder = Border(LiquidGlass.borderStroke(width = 1.5.dp, focused = true)),
+                                            ),
+                                        ) {
+                                            Text(
+                                                text = ep.name,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                                            )
+                                        }
+                                    }
+                                    repeat(columns - rowEpisodes.size) {
+                                        Spacer(modifier = Modifier.weight(1f))
+                                    }
                                 }
                             }
                         }
@@ -2706,6 +2842,7 @@ private fun VodPlayerOverlay(
     var isResolving by remember { mutableStateOf(false) }
     var resolvingText by remember { mutableStateOf("正在解析播放地址…") }
     var isPlaying by remember { mutableStateOf(false) }
+    var hasPlaybackStarted by remember { mutableStateOf(false) }
     var osdVisible by remember { mutableStateOf(true) }
     var osdResetToken by remember { mutableIntStateOf(0) }
 
@@ -2787,6 +2924,8 @@ private fun VodPlayerOverlay(
     }
 
     fun saveProgress(idx: Int = currentIdx) {
+        if (!hasPlaybackStarted) return
+        if (playback.detail.name.isBlank()) return
         val line = activeLine()
         if (line.episodes.isEmpty()) return
         val safeIdx = idx.coerceIn(0, line.episodes.lastIndex)
@@ -2850,6 +2989,8 @@ private fun VodPlayerOverlay(
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (playbackState == Player.STATE_READY) {
                     playerError = null
+                    val wasStarted = hasPlaybackStarted
+                    hasPlaybackStarted = true
                     val target = if (pendingSeekMs > 0L) {
                         pendingSeekMs
                     } else if (skipIntroSec > 0) {
@@ -2858,6 +2999,9 @@ private fun VodPlayerOverlay(
                     if (target > 0L) {
                         exoPlayer.seekTo(target)
                         pendingSeekMs = 0L
+                    }
+                    if (!wasStarted) {
+                        saveProgress()
                     }
                 } else if (playbackState == Player.STATE_ENDED) {
                     val line = activeLine()
@@ -2925,6 +3069,7 @@ private fun VodPlayerOverlay(
     LaunchedEffect(currentLineIdx, safeEpisodeIdx, episode?.url) {
         val ep = episode ?: return@LaunchedEffect
         playerError = null
+        hasPlaybackStarted = false
         currentPosMs = pendingSeekMs
         durationMs = 0L
         availableQualities = emptyList()
@@ -3092,20 +3237,22 @@ private fun VodPlayerOverlay(
         if (isResolving) {
             Row(
                 modifier = Modifier
-                    .align(Alignment.Center)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(Color.Black.copy(alpha = 0.72f))
-                    .padding(horizontal = 20.dp, vertical = 14.dp),
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 108.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(Color(0xFF0E1624).copy(alpha = 0.88f))
+                    .border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(50))
+                    .padding(horizontal = 20.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 CircularProgressIndicator(
-                    modifier = Modifier.size(22.dp),
+                    modifier = Modifier.size(20.dp),
                     color = Color.White,
                     trackColor = Color.White.copy(alpha = 0.22f),
                     strokeWidth = 3.dp,
                 )
-                Text(resolvingText, color = Color.White)
+                Text(resolvingText, style = MaterialTheme.typography.bodyMedium, color = Color.White)
             }
         }
 
