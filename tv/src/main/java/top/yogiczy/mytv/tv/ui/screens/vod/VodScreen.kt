@@ -132,6 +132,7 @@ import top.yogiczy.mytv.tv.ui.utils.focusOnLaunched
 import top.yogiczy.mytv.tv.ui.utils.handleKeyEvents
 import top.yogiczy.mytv.tv.ui.utils.saveRequestFocus
 import top.yogiczy.mytv.tv.utlis.HttpServer
+import top.yogiczy.mytv.tv.utlis.WebViewSniffer
 
 private data class ActiveVodPlayback(
     val site: VodSite,
@@ -1864,6 +1865,7 @@ private fun VodPlayerOverlay(
     var showControlsDrawer by remember { mutableStateOf(false) }
     var playerError by remember { mutableStateOf<String?>(null) }
     var isResolving by remember { mutableStateOf(false) }
+    var resolvingText by remember { mutableStateOf("正在解析播放地址…") }
     var lastPlayUrl by remember { mutableStateOf("") }
     var lastPlayParse by remember { mutableIntStateOf(0) }
 
@@ -1968,17 +1970,18 @@ private fun VodPlayerOverlay(
         durationMs = 0L
         if (playback.site.type == 3) {
             isResolving = true
+            resolvingText = "正在解析播放地址…"
             val resolved = VodRepository.resolvePlayUrl(
                 site = playback.site,
                 flag = playback.line.name,
                 episodeUrl = episode.url,
                 allFlags = allLineNames,
             )
-            isResolving = false
             resolved.onSuccess { playRes ->
                 lastPlayUrl = playRes.url
                 lastPlayParse = playRes.parse
                 if (playRes.url.isBlank()) {
+                    isResolving = false
                     playerError = "爬虫未返回有效播放地址"
                     return@onSuccess
                 }
@@ -1987,21 +1990,38 @@ private fun VodPlayerOverlay(
                     playRes.url.contains(".flv", ignoreCase = true) ||
                     playRes.url.contains(".mkv", ignoreCase = true) ||
                     playRes.url.contains("127.0.0.1:9978")
-                if (playRes.parse == 1 && !isDirectStream) {
-                    playerError = "该线路返回的是网页嗅探地址（parse=1），暂不支持直连播放\n${playRes.url.take(64)}"
-                    return@onSuccess
+
+                val finalResult = if (playRes.parse == 1 && !isDirectStream) {
+                    resolvingText = "正在嗅探真实视频地址…"
+                    val sniffed = WebViewSniffer.sniff(
+                        context = context,
+                        pageUrl = playRes.url,
+                        initialHeaders = playRes.headers,
+                    )
+                    if (sniffed == null) {
+                        isResolving = false
+                        playerError = "网页嗅探超时（parse=1），未抓到视频流\n${playRes.url.take(64)}"
+                        return@onSuccess
+                    }
+                    lastPlayUrl = sniffed.url
+                    lastPlayParse = 0
+                    sniffed
+                } else {
+                    playRes
                 }
 
-                val ua = playRes.headers.entries
+                isResolving = false
+                val ua = finalResult.headers.entries
                     .firstOrNull { it.key.equals("User-Agent", ignoreCase = true) }?.value
-                val otherHeaders = playRes.headers
+                val otherHeaders = finalResult.headers
                     .filterKeys { !it.equals("User-Agent", ignoreCase = true) }
                 httpFactory.setUserAgent(ua ?: "okhttp/3.12.11")
                 httpFactory.setDefaultRequestProperties(otherHeaders)
-                exoPlayer.setMediaItem(MediaItem.fromUri(playRes.url))
+                exoPlayer.setMediaItem(MediaItem.fromUri(finalResult.url))
                 exoPlayer.setPlaybackSpeed(playbackSpeed)
                 exoPlayer.prepare()
             }.onFailure { ex ->
+                isResolving = false
                 playerError = "解析播放地址失败：${ex.message}"
             }
         } else {
@@ -2106,8 +2126,13 @@ private fun VodPlayerOverlay(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                CircularProgressIndicator()
-                Text("正在解析播放地址…", color = Color.White)
+                CircularProgressIndicator(
+                    modifier = Modifier.size(22.dp),
+                    color = Color.White,
+                    trackColor = Color.White.copy(alpha = 0.22f),
+                    strokeWidth = 3.dp,
+                )
+                Text(resolvingText, color = Color.White)
             }
         }
 
