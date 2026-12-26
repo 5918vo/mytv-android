@@ -521,7 +521,6 @@ fun VodScreen(
     val categoryListState = rememberLazyListState()
     val siteSelectorRequester = remember { FocusRequester() }
     val searchBtnRequester = remember { FocusRequester() }
-    val filterButtonRequester = remember { FocusRequester() }
     val firstPosterRequester = remember { FocusRequester() }
     val catRequesters = remember(visibleCategories.size) { List(visibleCategories.size) { FocusRequester() } }
     var lastFocusedCatIdx by remember { mutableIntStateOf(0) }
@@ -720,7 +719,7 @@ fun VodScreen(
             delay(30)
             when {
                 closed == "site" && currentSite != null -> siteSelectorRequester.saveRequestFocus()
-                closed == "filter" && activeFilterGroups.isNotEmpty() -> filterButtonRequester.saveRequestFocus()
+                closed == "filter" && visibleCategories.isNotEmpty() -> focusCategoriesBand()
                 else -> searchBtnRequester.saveRequestFocus()
             }
         }
@@ -810,7 +809,6 @@ fun VodScreen(
                                         Key.DirectionDown -> {
                                             when {
                                                 visibleCategories.isNotEmpty() -> focusCategoriesBand()
-                                                activeFilterGroups.isNotEmpty() -> filterButtonRequester.saveRequestFocus()
                                                 items.isNotEmpty() -> focusPosterGrid()
                                             }
                                             true
@@ -832,7 +830,6 @@ fun VodScreen(
                         if (ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionDown) {
                             when {
                                 visibleCategories.isNotEmpty() -> focusCategoriesBand()
-                                activeFilterGroups.isNotEmpty() -> filterButtonRequester.saveRequestFocus()
                                 items.isNotEmpty() -> focusPosterGrid()
                             }
                             true
@@ -891,89 +888,36 @@ fun VodScreen(
                 }
             }
 
-            // 第二行：横向分类胶囊 Tab + 右侧固定筛选胶囊按钮（Apple TV 风格 2 行极简头部）
-            if ((visibleCategories.isNotEmpty() || activeFilterGroups.isNotEmpty()) && currentSite != null) {
-                Row(
+            // 第二行：横向分类胶囊 Tab（当前选中分类含筛选时带 ▾ 徽标，再次点击打开筛选抽屉）
+            if (visibleCategories.isNotEmpty() && currentSite != null) {
+                LazyRow(
+                    state = categoryListState,
                     modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    if (visibleCategories.isNotEmpty()) {
-                        LazyRow(
-                            state = categoryListState,
-                            modifier = Modifier.weight(1f),
-                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            itemsIndexed(visibleCategories, key = { idx, c -> "${idx}_${c.id}" }) { idx, cat ->
-                                GlassPillTab(
-                                    modifier = Modifier
-                                        .focusRequester(catRequesters[idx])
-                                        .onFocusChanged { if (it.isFocused) lastFocusedCatIdx = idx }
-                                        .onPreviewKeyEvent { ev ->
-                                            if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                                            when (ev.key) {
-                                                Key.DirectionLeft -> {
-                                                    if (idx > 0) focusLazyItem(categoryListState, catRequesters, idx - 1)
-                                                    true
-                                                }
-                                                Key.DirectionRight -> {
-                                                    if (idx < visibleCategories.lastIndex) {
-                                                        focusLazyItem(categoryListState, catRequesters, idx + 1)
-                                                    } else if (activeFilterGroups.isNotEmpty()) {
-                                                        filterButtonRequester.saveRequestFocus()
-                                                    }
-                                                    true
-                                                }
-                                                Key.DirectionUp -> {
-                                                    focusTopBar()
-                                                    true
-                                                }
-                                                Key.DirectionDown -> {
-                                                    if (items.isNotEmpty()) focusPosterGrid()
-                                                    true
-                                                }
-                                                else -> false
-                                            }
-                                        },
-                                    title = cat.name,
-                                    isSelected = cat.id == selectedCategoryId,
-                                    onClick = {
-                                        if (selectedCategoryId != cat.id || selectedFilters.isNotEmpty()) {
-                                            selectedCategoryId = cat.id
-                                            selectedFilters = emptyMap()
-                                            autoLoadFailedPage = -1
-                                            listJob?.cancel()
-                                            listJob = coroutineScope.launch {
-                                                loadCategoryItems(
-                                                    currentSite,
-                                                    cat.id,
-                                                    page = 1,
-                                                    append = false,
-                                                    extend = emptyMap(),
-                                                )
-                                            }
-                                        }
-                                    },
-                                )
-                            }
+                    itemsIndexed(visibleCategories, key = { idx, c -> "${idx}_${c.id}" }) { idx, cat ->
+                        val isCatSelected = cat.id == selectedCategoryId
+                        val hasCatFilters = isCatSelected && activeFilterGroups.isNotEmpty()
+                        val chipTitle = if (hasCatFilters && activeFilterCount > 0) {
+                            "${cat.name} ($activeFilterCount)"
+                        } else {
+                            cat.name
                         }
-                    } else {
-                        Spacer(modifier = Modifier.weight(1f))
-                    }
-
-                    if (activeFilterGroups.isNotEmpty()) {
-                        VodFilterPillButton(
-                            activeCount = activeFilterCount,
+                        GlassPillTab(
                             modifier = Modifier
-                                .focusRequester(filterButtonRequester)
+                                .focusRequester(catRequesters[idx])
+                                .onFocusChanged { if (it.isFocused) lastFocusedCatIdx = idx }
                                 .onPreviewKeyEvent { ev ->
                                     if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                                     when (ev.key) {
                                         Key.DirectionLeft -> {
-                                            if (visibleCategories.isNotEmpty()) {
-                                                val target = lastFocusedCatIdx.coerceIn(0, catRequesters.lastIndex)
-                                                focusLazyItem(categoryListState, catRequesters, target)
+                                            if (idx > 0) focusLazyItem(categoryListState, catRequesters, idx - 1)
+                                            true
+                                        }
+                                        Key.DirectionRight -> {
+                                            if (idx < visibleCategories.lastIndex) {
+                                                focusLazyItem(categoryListState, catRequesters, idx + 1)
                                             }
                                             true
                                         }
@@ -988,7 +932,30 @@ fun VodScreen(
                                         else -> false
                                     }
                                 },
-                            onClick = { showFilterDrawer = true },
+                            title = chipTitle,
+                            isSelected = isCatSelected,
+                            showDropdownChevron = hasCatFilters,
+                            onClick = {
+                                if (isCatSelected) {
+                                    if (activeFilterGroups.isNotEmpty()) {
+                                        showFilterDrawer = true
+                                    }
+                                } else {
+                                    selectedCategoryId = cat.id
+                                    selectedFilters = emptyMap()
+                                    autoLoadFailedPage = -1
+                                    listJob?.cancel()
+                                    listJob = coroutineScope.launch {
+                                        loadCategoryItems(
+                                            currentSite,
+                                            cat.id,
+                                            page = 1,
+                                            append = false,
+                                            extend = emptyMap(),
+                                        )
+                                    }
+                                }
+                            },
                         )
                     }
                 }
@@ -1050,7 +1017,6 @@ fun VodScreen(
                                             if (ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionUp && idx < 5) {
                                                 when {
                                                     visibleCategories.isNotEmpty() -> focusCategoriesBand()
-                                                    activeFilterGroups.isNotEmpty() -> filterButtonRequester.saveRequestFocus()
                                                     else -> focusTopBar()
                                                 }
                                                 true
@@ -1188,27 +1154,14 @@ fun VodScreen(
                 onDismissRequest = { showFilterDrawer = false },
                 header = {
                     Row(
-                        modifier = Modifier.width(408.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            Icon(Icons.Default.Tune, contentDescription = null)
-                            Text(
-                                text = if (currentCategoryName.isNotBlank()) "筛选 · $currentCategoryName" else "筛选",
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        GlassPillTab(
-                            title = "重置",
-                            isSelected = false,
-                            compact = true,
-                            onClick = { resetFiltersAndClose() },
+                        Icon(Icons.Default.Tune, contentDescription = null)
+                        Text(
+                            text = if (currentCategoryName.isNotBlank()) "筛选 · $currentCategoryName" else "筛选",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 },
@@ -1465,59 +1418,6 @@ private fun VodSiteMenuDrawerContent(
                     }
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun VodFilterPillButton(
-    activeCount: Int,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit,
-) {
-    val pillShape = remember { RoundedCornerShape(50) }
-    var isFocused by remember { mutableStateOf(false) }
-    val isActive = activeCount > 0
-
-    Surface(
-        onClick = onClick,
-        modifier = modifier
-            .zIndex(if (isFocused) 1f else 0f)
-            .onFocusChanged { isFocused = it.isFocused },
-        shape = ClickableSurfaceDefaults.shape(pillShape),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.04f),
-        colors = ClickableSurfaceDefaults.colors(
-            containerColor = if (isActive) Color(0xFF2563EB).copy(alpha = 0.55f) else Color.White.copy(alpha = 0.14f),
-            contentColor = Color.White,
-            focusedContainerColor = Color.White,
-            focusedContentColor = Color.Black,
-        ),
-        border = ClickableSurfaceDefaults.border(
-            border = Border(LiquidGlass.borderStroke(width = 1.dp, selected = isActive)),
-            focusedBorder = Border(LiquidGlass.borderStroke(width = 1.5.dp, focused = true)),
-        ),
-    ) {
-        Row(
-            modifier = Modifier.padding(start = 12.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            Icon(
-                imageVector = Icons.Default.Tune,
-                contentDescription = null,
-                modifier = Modifier.size(14.dp),
-            )
-            Text(
-                text = if (isActive) "筛选 ($activeCount)" else "筛选",
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal,
-                maxLines = 1,
-            )
-            Icon(
-                imageVector = Icons.Default.KeyboardArrowDown,
-                contentDescription = "打开筛选",
-                modifier = Modifier.size(16.dp),
-            )
         }
     }
 }
@@ -2084,6 +1984,7 @@ private fun GlassPillTab(
     isSelected: Boolean,
     modifier: Modifier = Modifier,
     compact: Boolean = false,
+    showDropdownChevron: Boolean = false,
     onClick: () -> Unit,
 ) {
     val pillShape = remember { RoundedCornerShape(50) }
@@ -2107,16 +2008,39 @@ private fun GlassPillTab(
             focusedBorder = Border(LiquidGlass.borderStroke(width = 1.5.dp, focused = true)),
         ),
     ) {
-        Text(
-            text = title,
-            style = if (compact) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelLarge,
-            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-            modifier = if (compact) {
-                Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-            } else {
-                Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
-            },
-        )
+        if (showDropdownChevron) {
+            Row(
+                modifier = if (compact) {
+                    Modifier.padding(start = 10.dp, end = 6.dp, top = 4.dp, bottom = 4.dp)
+                } else {
+                    Modifier.padding(start = 14.dp, end = 9.dp, top = 6.dp, bottom = 6.dp)
+                },
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                Text(
+                    text = title,
+                    style = if (compact) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelLarge,
+                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                )
+                Icon(
+                    imageVector = Icons.Default.KeyboardArrowDown,
+                    contentDescription = "打开筛选",
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+        } else {
+            Text(
+                text = title,
+                style = if (compact) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelLarge,
+                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                modifier = if (compact) {
+                    Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                } else {
+                    Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                },
+            )
+        }
     }
 }
 

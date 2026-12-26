@@ -55,7 +55,7 @@ fun Drawer(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.55f))
+            .background(Color.Black.copy(alpha = 0.25f))
             .padding(24.dp)
             .pointerInput(Unit) { detectTapGestures { onDismissRequest?.invoke() } },
     ) {
@@ -67,9 +67,9 @@ fun Drawer(
                 .clip(drawerShape)
                 .background(
                     brush = Brush.linearGradient(
-                        0.0f to Color.White.copy(alpha = 0.14f),
-                        0.28f to Color(0xFF141820).copy(alpha = 0.78f),
-                        1.0f to Color(0xFF0A0D12).copy(alpha = 0.88f),
+                        0.0f to Color(0xFF131D31).copy(alpha = 0.95f),
+                        0.35f to Color(0xFF0F172A).copy(alpha = 0.96f),
+                        1.0f to Color(0xFF090F1D).copy(alpha = 0.98f),
                     ),
                     shape = drawerShape,
                 )
