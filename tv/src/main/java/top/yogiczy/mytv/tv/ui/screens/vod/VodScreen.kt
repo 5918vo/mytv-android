@@ -20,13 +20,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -58,8 +58,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -119,6 +126,7 @@ import top.yogiczy.mytv.tv.ui.utils.LiquidGlass
 import top.yogiczy.mytv.tv.ui.utils.captureBackKey
 import top.yogiczy.mytv.tv.ui.utils.focusOnLaunched
 import top.yogiczy.mytv.tv.ui.utils.handleKeyEvents
+import top.yogiczy.mytv.tv.ui.utils.saveRequestFocus
 import top.yogiczy.mytv.tv.utlis.HttpServer
 
 private data class ActiveVodPlayback(
@@ -309,6 +317,37 @@ fun VodScreen(
     val currentSite = sites.getOrNull(selectedSiteIdx)
     val siteListState = rememberLazyListState()
     val categoryListState = rememberLazyListState()
+    val searchBtnRequester = remember { FocusRequester() }
+    val firstPosterRequester = remember { FocusRequester() }
+    val siteRequesters = remember(sites.size) { List(sites.size) { FocusRequester() } }
+    val catRequesters = remember(categories.size) { List(categories.size) { FocusRequester() } }
+    var lastFocusedSiteIdx by remember { mutableIntStateOf(0) }
+    var lastFocusedCatIdx by remember { mutableIntStateOf(0) }
+
+    fun focusLazyItem(
+        state: LazyListState,
+        requesters: List<FocusRequester>,
+        targetIdx: Int,
+    ) {
+        if (requesters.isEmpty()) return
+        val safeIdx = targetIdx.coerceIn(0, requesters.lastIndex)
+        coroutineScope.launch {
+            state.scrollToItem(safeIdx)
+            delay(25)
+            requesters.getOrNull(safeIdx)?.saveRequestFocus()
+        }
+    }
+
+    fun focusSitesBand() {
+        val target = selectedSiteIdx.takeIf { it in siteRequesters.indices } ?: lastFocusedSiteIdx
+        focusLazyItem(siteListState, siteRequesters, target)
+    }
+
+    fun focusCategoriesBand() {
+        val catSelectedIdx = categories.indexOfFirst { it.id == selectedCategoryId }
+        val target = catSelectedIdx.takeIf { it in catRequesters.indices } ?: lastFocusedCatIdx
+        focusLazyItem(categoryListState, catRequesters, target)
+    }
 
     // 正在播放点播视频时全屏接管
     val playback = activePlayback
@@ -405,7 +444,7 @@ fun VodScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .focusProperties { canFocus = !anyDrawerOpen },
+                .then(if (anyDrawerOpen) Modifier.focusProperties { canFocus = false } else Modifier),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             // 顶部导航栏
@@ -437,8 +476,23 @@ fun VodScreen(
                     }
                 }
 
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(
+                    modifier = Modifier.onPreviewKeyEvent { ev ->
+                        if (ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionDown) {
+                            when {
+                                sites.size > 1 -> focusSitesBand()
+                                categories.isNotEmpty() -> focusCategoriesBand()
+                                items.isNotEmpty() -> firstPosterRequester.saveRequestFocus()
+                            }
+                            true
+                        } else false
+                    },
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
                     GlassActionButton(
+                        modifier = Modifier
+                            .focusRequester(searchBtnRequester)
+                            .then(if (sites.size <= 1) Modifier.focusOnLaunched() else Modifier),
                         icon = Icons.Default.Search,
                         label = "搜索",
                         onClick = { showSearchDrawer = true },
@@ -480,19 +534,45 @@ fun VodScreen(
                 }
             }
 
-            // 多站点切换
+            // 多站点切换（显式方向键交接，避免 Compose 1.7-beta07 LazyRow 焦点丢失）
             if (sites.size > 1) {
                 LazyRow(
                     state = siteListState,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .focusGroup(),
+                    modifier = Modifier.fillMaxWidth(),
                     contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     itemsIndexed(sites, key = { idx, s -> "${idx}_${s.key}" }) { idx, site ->
                         GlassPillTab(
-                            modifier = if (idx == 0) Modifier.focusOnLaunched() else Modifier,
+                            modifier = Modifier
+                                .focusRequester(siteRequesters[idx])
+                                .then(if (idx == 0 && selectedSiteIdx == 0) Modifier.focusOnLaunched() else Modifier)
+                                .onFocusChanged { if (it.isFocused) lastFocusedSiteIdx = idx }
+                                .onPreviewKeyEvent { ev ->
+                                    if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                                    when (ev.key) {
+                                        Key.DirectionLeft -> {
+                                            if (idx > 0) focusLazyItem(siteListState, siteRequesters, idx - 1)
+                                            true
+                                        }
+                                        Key.DirectionRight -> {
+                                            if (idx < sites.lastIndex) focusLazyItem(siteListState, siteRequesters, idx + 1)
+                                            true
+                                        }
+                                        Key.DirectionUp -> {
+                                            searchBtnRequester.saveRequestFocus()
+                                            true
+                                        }
+                                        Key.DirectionDown -> {
+                                            when {
+                                                categories.isNotEmpty() -> focusCategoriesBand()
+                                                items.isNotEmpty() -> firstPosterRequester.saveRequestFocus()
+                                            }
+                                            true
+                                        }
+                                        else -> false
+                                    }
+                                },
                             title = site.name,
                             isSelected = idx == selectedSiteIdx,
                             onClick = {
@@ -507,18 +587,41 @@ fun VodScreen(
                 }
             }
 
-            // 横向分类胶囊 Tab
+            // 横向分类胶囊 Tab（显式方向键交接）
             if (categories.isNotEmpty() && currentSite != null) {
                 LazyRow(
                     state = categoryListState,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .focusGroup(),
+                    modifier = Modifier.fillMaxWidth(),
                     contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    itemsIndexed(categories, key = { _, c -> c.id }) { _, cat ->
+                    itemsIndexed(categories, key = { idx, c -> "${idx}_${c.id}" }) { idx, cat ->
                         GlassPillTab(
+                            modifier = Modifier
+                                .focusRequester(catRequesters[idx])
+                                .onFocusChanged { if (it.isFocused) lastFocusedCatIdx = idx }
+                                .onPreviewKeyEvent { ev ->
+                                    if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                                    when (ev.key) {
+                                        Key.DirectionLeft -> {
+                                            if (idx > 0) focusLazyItem(categoryListState, catRequesters, idx - 1)
+                                            true
+                                        }
+                                        Key.DirectionRight -> {
+                                            if (idx < categories.lastIndex) focusLazyItem(categoryListState, catRequesters, idx + 1)
+                                            true
+                                        }
+                                        Key.DirectionUp -> {
+                                            if (sites.size > 1) focusSitesBand() else searchBtnRequester.saveRequestFocus()
+                                            true
+                                        }
+                                        Key.DirectionDown -> {
+                                            if (items.isNotEmpty()) firstPosterRequester.saveRequestFocus()
+                                            true
+                                        }
+                                        else -> false
+                                    }
+                                },
                             title = cat.name,
                             isSelected = cat.id == selectedCategoryId,
                             onClick = {
@@ -577,8 +680,20 @@ fun VodScreen(
                             horizontalArrangement = Arrangement.spacedBy(16.dp),
                             verticalArrangement = Arrangement.spacedBy(16.dp),
                         ) {
-                            itemsIndexed(items, key = { idx, item -> "${idx}_${item.id}" }) { _, item ->
+                            itemsIndexed(items, key = { idx, item -> "${idx}_${item.id}" }) { idx, item ->
                                 VodPosterCard(
+                                    modifier = Modifier
+                                        .then(if (idx == 0) Modifier.focusRequester(firstPosterRequester) else Modifier)
+                                        .onPreviewKeyEvent { ev ->
+                                            if (ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionUp && idx < 5) {
+                                                when {
+                                                    categories.isNotEmpty() -> focusCategoriesBand()
+                                                    sites.size > 1 -> focusSitesBand()
+                                                    else -> searchBtnRequester.saveRequestFocus()
+                                                }
+                                                true
+                                            } else false
+                                        },
                                     item = item,
                                     onClick = {
                                         val site = currentSite ?: return@VodPosterCard
@@ -1133,8 +1248,8 @@ private fun GlassPillTab(
         shape = ClickableSurfaceDefaults.shape(pillShape),
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1.04f),
         colors = ClickableSurfaceDefaults.colors(
-            containerColor = if (isSelected) Color.White.copy(alpha = 0.24f) else Color.Black.copy(alpha = 0.35f),
-            contentColor = Color.White.copy(alpha = if (isSelected) 1f else 0.8f),
+            containerColor = if (isSelected) Color(0xFF2563EB).copy(alpha = 0.55f) else Color.Black.copy(alpha = 0.42f),
+            contentColor = Color.White.copy(alpha = if (isSelected) 1f else 0.85f),
             focusedContainerColor = Color.White,
             focusedContentColor = Color.Black,
         ),
@@ -1155,13 +1270,14 @@ private fun GlassPillTab(
 @Composable
 private fun VodPosterCard(
     item: VodItem,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
     var isFocused by remember { mutableStateOf(false) }
 
     Card(
         onClick = onClick,
-        modifier = Modifier
+        modifier = modifier
             .zIndex(if (isFocused) 1f else 0f)
             .onFocusChanged { isFocused = it.isFocused },
         colors = CardDefaults.colors(
