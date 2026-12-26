@@ -4,6 +4,7 @@ import top.yogiczy.mytv.core.data.entities.epgsource.EpgSource
 import top.yogiczy.mytv.core.data.entities.epgsource.EpgSourceList
 import top.yogiczy.mytv.core.data.entities.iptvsource.IptvSource
 import top.yogiczy.mytv.core.data.entities.iptvsource.IptvSourceList
+import top.yogiczy.mytv.core.data.entities.vod.VodRepoEntry
 
 /**
  * 常量
@@ -52,6 +53,18 @@ object Constants {
      * 默认点播订阅源（TVBox 配置 JSON 或苹果 CMS JSON API）
      */
     const val DEFAULT_VOD_SOURCE_URL = "http://www.饭太硬.cc/tv"
+
+    /**
+     * 内置默认点播与多仓订阅源列表
+     */
+    val DEFAULT_VOD_REPOS = listOf(
+        VodRepoEntry(name = "饭太硬（单仓）", url = "http://www.饭太硬.cc/tv"),
+        VodRepoEntry(name = "欧歌多仓", url = "http://m.nxog.top/nxog/ou1.php?url=http://tv.nxog.top&b=欧歌"),
+        VodRepoEntry(name = "影视仓多仓", url = "http://影视仓.com/duo"),
+        VodRepoEntry(name = "哪吒多仓", url = "https://哪吒.live/duo"),
+        VodRepoEntry(name = "小盒子多仓", url = "http://xhztv.top/tvbox.txt"),
+        VodRepoEntry(name = "无邪多仓", url = "https://gitee.com/wxej/wxrj/raw/master/wx.json"),
+    )
 
     /**
      * 节目单刷新时间阈值（小时）

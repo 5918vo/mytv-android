@@ -209,13 +209,17 @@ object Configs {
         get() = SP.getString(KEY.VOD_SOURCE_URL.name, Constants.DEFAULT_VOD_SOURCE_URL)
         set(value) = SP.putString(KEY.VOD_SOURCE_URL.name, value)
 
-    /** 历史点播订阅地址列表 */
+    /** 历史点播订阅地址列表（自动合并内置多仓与默认源） */
     var vodSourceList: List<String>
-        get() = runCatching {
-            val raw = SP.getString(KEY.VOD_SOURCE_LIST.name, "")
-            if (raw.isBlank()) listOf(Constants.DEFAULT_VOD_SOURCE_URL)
-            else Json.decodeFromString<List<String>>(raw)
-        }.getOrDefault(listOf(Constants.DEFAULT_VOD_SOURCE_URL))
+        get() {
+            val defaults = Constants.DEFAULT_VOD_REPOS.map { it.url }
+            val saved = runCatching {
+                val raw = SP.getString(KEY.VOD_SOURCE_LIST.name, "")
+                if (raw.isBlank()) emptyList()
+                else Json.decodeFromString<List<String>>(raw)
+            }.getOrDefault(emptyList())
+            return (saved + defaults).distinct()
+        }
         set(value) = SP.putString(KEY.VOD_SOURCE_LIST.name, Json.encodeToString(value.distinct()))
 
     /** 点播观看历史（最多保留 30 条） */

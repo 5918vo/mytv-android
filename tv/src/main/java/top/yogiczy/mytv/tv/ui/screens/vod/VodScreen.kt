@@ -118,6 +118,7 @@ import top.yogiczy.mytv.core.data.entities.vod.VodRepoEntry
 import top.yogiczy.mytv.core.data.entities.vod.VodSearchResult
 import top.yogiczy.mytv.core.data.entities.vod.VodSite
 import top.yogiczy.mytv.core.data.repositories.vod.VodRepository
+import top.yogiczy.mytv.core.data.utils.Constants
 import top.yogiczy.mytv.tv.ui.material.CircularProgressIndicator
 import top.yogiczy.mytv.tv.ui.material.Drawer
 import top.yogiczy.mytv.tv.ui.material.DrawerPosition
@@ -219,10 +220,10 @@ fun VodScreen(
         isLoading = false
     }
 
-    fun reloadAll(targetUrl: String = Configs.vodSourceUrl) {
+    fun reloadAll(targetUrl: String = Configs.vodSourceUrl, keepSubRepos: Boolean = false) {
         sourceUrl = targetUrl
         Configs.vodSourceUrl = targetUrl
-        sourceList = (listOf(targetUrl) + Configs.vodSourceList).distinct().take(10)
+        sourceList = (listOf(targetUrl) + Configs.vodSourceList).distinct().take(20)
         Configs.vodSourceList = sourceList
 
         loadJob?.cancel()
@@ -234,7 +235,7 @@ fun VodScreen(
             categories = emptyList()
             items = emptyList()
             selectedSiteIdx = 0
-            repoEntries = emptyList()
+            if (!keepSubRepos) repoEntries = emptyList()
 
             val configRes = VodRepository.fetchConfig(targetUrl)
             configRes.onSuccess { cfg ->
@@ -833,15 +834,19 @@ fun VodScreen(
             Drawer(
                 position = DrawerPosition.End,
                 onDismissRequest = { showSourceDrawer = false },
-                header = { Text(if (repoEntries.isNotEmpty()) "选择 TVBox 仓库" else "切换点播源") },
+                header = { Text(if (repoEntries.isNotEmpty()) "切换仓库与子线路" else "切换点播源 / 多仓") },
             ) {
                 VodSourceDrawerContent(
                     currentUrl = sourceUrl,
                     sourceList = sourceList,
                     repoEntries = repoEntries,
-                    onSelect = { selected ->
+                    onSelectSubRepo = { selected ->
                         showSourceDrawer = false
-                        reloadAll(selected)
+                        reloadAll(selected, keepSubRepos = true)
+                    },
+                    onSelectSource = { selected ->
+                        showSourceDrawer = false
+                        reloadAll(selected, keepSubRepos = false)
                     },
                 )
             }
@@ -1136,39 +1141,55 @@ private fun VodSourceDrawerContent(
     currentUrl: String,
     sourceList: List<String>,
     repoEntries: List<VodRepoEntry>,
-    onSelect: (String) -> Unit,
+    onSelectSubRepo: (String) -> Unit,
+    onSelectSource: (String) -> Unit,
 ) {
+    val repoNameMap = remember { Constants.DEFAULT_VOD_REPOS.associate { it.url to it.name } }
+
     Column(
         modifier = Modifier
-            .width(420.dp)
+            .width(440.dp)
             .fillMaxHeight(),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Text(
-            text = "可通过手机扫码访问 ${HttpServer.serverUrl} 添加新的点播源或 TVBox 多仓",
+            text = "扫码访问 ${HttpServer.serverUrl} 可推送新单仓/多仓；点击多仓自动展开子线路",
             style = MaterialTheme.typography.bodySmall,
             color = Color.White.copy(alpha = 0.65f),
         )
 
         LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (repoEntries.isNotEmpty()) {
+                item(key = "header_sub") {
+                    Text(
+                        text = "当前多仓子线路（${repoEntries.size}）",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = Color(0xFF93C5FD),
+                        modifier = Modifier.padding(top = 4.dp, bottom = 2.dp),
+                    )
+                }
                 itemsIndexed(repoEntries, key = { idx, r -> "repo_${idx}_${r.url}" }) { idx, entry ->
+                    val isSelected = entry.url == currentUrl
                     Surface(
-                        onClick = { onSelect(entry.url) },
+                        onClick = { onSelectSubRepo(entry.url) },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .then(if (idx == 0) Modifier.focusOnLaunched() else Modifier)
-                            .handleKeyEvents(onSelect = { onSelect(entry.url) }),
+                            .then(if (idx == 0) Modifier.focusOnLaunched() else Modifier),
                         shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(10.dp)),
                         colors = ClickableSurfaceDefaults.colors(
-                            containerColor = Color.White.copy(alpha = 0.1f),
+                            containerColor = if (isSelected) Color(0xFF2563EB).copy(alpha = 0.45f) else Color.White.copy(alpha = 0.1f),
                             contentColor = Color.White,
-                            focusedContainerColor = Color.White.copy(alpha = 0.94f),
+                            focusedContainerColor = Color.White,
                             focusedContentColor = Color.Black,
                         ),
                     ) {
                         Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
-                            Text(entry.name, style = MaterialTheme.typography.bodyMedium)
+                            Text(
+                                text = if (isSelected) "● ${entry.name}" else entry.name,
+                                style = MaterialTheme.typography.bodyMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                             Text(
                                 entry.url,
                                 style = MaterialTheme.typography.labelSmall,
@@ -1179,29 +1200,45 @@ private fun VodSourceDrawerContent(
                         }
                     }
                 }
-            } else {
-                itemsIndexed(sourceList, key = { idx, u -> "${idx}_$u" }) { idx, url ->
-                    val isSelected = url == currentUrl
-                    Surface(
-                        onClick = { onSelect(url) },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .then(if (idx == 0) Modifier.focusOnLaunched() else Modifier)
-                            .handleKeyEvents(onSelect = { onSelect(url) }),
-                        shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(10.dp)),
-                        colors = ClickableSurfaceDefaults.colors(
-                            containerColor = if (isSelected) Color.White.copy(alpha = 0.2f) else Color.White.copy(alpha = 0.08f),
-                            contentColor = Color.White,
-                            focusedContainerColor = Color.White.copy(alpha = 0.94f),
-                            focusedContentColor = Color.Black,
-                        ),
-                    ) {
+                item(key = "header_all") {
+                    Text(
+                        text = "全部仓库 / 订阅源",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = Color.White.copy(alpha = 0.72f),
+                        modifier = Modifier.padding(top = 10.dp, bottom = 2.dp),
+                    )
+                }
+            }
+
+            itemsIndexed(sourceList, key = { idx, u -> "src_${idx}_$u" }) { idx, url ->
+                val isSelected = url == currentUrl
+                val displayName = repoNameMap[url] ?: "自定义订阅源"
+                Surface(
+                    onClick = { onSelectSource(url) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .then(if (repoEntries.isEmpty() && idx == 0) Modifier.focusOnLaunched() else Modifier),
+                    shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(10.dp)),
+                    colors = ClickableSurfaceDefaults.colors(
+                        containerColor = if (isSelected) Color(0xFF2563EB).copy(alpha = 0.45f) else Color.White.copy(alpha = 0.08f),
+                        contentColor = Color.White,
+                        focusedContainerColor = Color.White,
+                        focusedContentColor = Color.Black,
+                    ),
+                ) {
+                    Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
                         Text(
-                            text = if (isSelected) "● $url" else url,
-                            style = MaterialTheme.typography.bodySmall,
-                            maxLines = 2,
+                            text = if (isSelected) "● $displayName" else displayName,
+                            style = MaterialTheme.typography.bodyMedium,
+                            maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        )
+                        Text(
+                            text = url,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = LocalContentColor.current.copy(alpha = 0.65f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }
