@@ -230,9 +230,9 @@ fun VodScreen(
                     isLoading = false
                 } else if (cfg.sites.isEmpty()) {
                     val hint = if (cfg.skippedSpiderCount > 0) {
-                        "当前订阅含 ${cfg.skippedSpiderCount} 个 TVBox JAR/爬虫源（暂不支持动态插件），请通过 ${HttpServer.serverUrl} 推送苹果 CMS JSON 点播源。"
+                        "当前订阅含 ${cfg.skippedSpiderCount} 个暂不支持的爬虫源（非标准 JAR/csp_ 插件），请通过 ${HttpServer.serverUrl} 切换其他 TVBox 或苹果 CMS JSON 源。"
                     } else {
-                        "未在订阅中解析到直连点播源，请通过 ${HttpServer.serverUrl} 修改点播地址。"
+                        "未在订阅中解析到可用点播源，请通过 ${HttpServer.serverUrl} 修改点播地址。"
                     }
                     errorMessage = hint
                     isLoading = false
@@ -265,7 +265,9 @@ fun VodScreen(
             key = history.siteKey,
             name = history.siteName,
             api = history.siteApi,
-            type = 1,
+            type = history.siteType,
+            ext = history.siteExt,
+            jar = history.siteJar,
         )
         showHistoryDrawer = false
         detailLoading = true
@@ -373,7 +375,7 @@ fun VodScreen(
                     }
                 }
 
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     GlassActionButton(
                         icon = Icons.Default.Search,
                         label = "搜索",
@@ -583,7 +585,14 @@ fun VodScreen(
                     onOpen = { fav ->
                         showFavoriteDrawer = false
                         openDetail(
-                            VodSite(key = fav.siteKey, name = fav.siteName, api = fav.siteApi, type = 1),
+                            VodSite(
+                                key = fav.siteKey,
+                                name = fav.siteName,
+                                api = fav.siteApi,
+                                type = fav.siteType,
+                                ext = fav.siteExt,
+                                jar = fav.siteJar,
+                            ),
                             fav.vodId,
                         )
                     },
@@ -657,6 +666,9 @@ fun VodScreen(
                                 siteKey = site.key,
                                 siteName = site.name,
                                 siteApi = site.api,
+                                siteType = site.type,
+                                siteExt = site.ext,
+                                siteJar = site.jar,
                                 vodId = detail.id,
                                 vodName = detail.name,
                                 vodPic = detail.pic,
@@ -1049,6 +1061,7 @@ private fun GlassActionButton(
     Button(
         modifier = modifier.handleKeyEvents(onSelect = onClick),
         onClick = onClick,
+        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
         shape = ButtonDefaults.shape(shape = RoundedCornerShape(50)),
         colors = ButtonDefaults.colors(
             containerColor = Color.White.copy(alpha = 0.14f),
@@ -1063,10 +1076,10 @@ private fun GlassActionButton(
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp))
-            Text(label, style = MaterialTheme.typography.labelLarge)
+            Icon(icon, contentDescription = null, modifier = Modifier.size(15.dp))
+            Text(label, style = MaterialTheme.typography.labelMedium, maxLines = 1)
         }
     }
 }
@@ -1319,14 +1332,21 @@ private fun VodPlayerOverlay(
     var skipOutroSec by remember { mutableIntStateOf(Configs.vodSkipOutroSec) }
     var showControlsDrawer by remember { mutableStateOf(false) }
     var playerError by remember { mutableStateOf<String?>(null) }
+    var isResolving by remember { mutableStateOf(false) }
 
     val episode: VodEpisode = playback.line.episodes[currentIdx]
+    val allLineNames = remember(playback.detail.playLines) {
+        playback.detail.playLines.map { it.name }
+    }
 
-    val exoPlayer = remember {
-        val httpFactory = DefaultHttpDataSource.Factory()
+    val httpFactory = remember {
+        DefaultHttpDataSource.Factory()
             .setConnectTimeoutMs(8_000)
             .setReadTimeoutMs(15_000)
             .setAllowCrossProtocolRedirects(true)
+    }
+
+    val exoPlayer = remember {
         val mediaSourceFactory = DefaultMediaSourceFactory(
             DefaultDataSource.Factory(context, httpFactory)
         )
@@ -1351,6 +1371,9 @@ private fun VodPlayerOverlay(
                 siteKey = playback.site.key,
                 siteName = playback.site.name,
                 siteApi = playback.site.api,
+                siteType = playback.site.type,
+                siteExt = playback.site.ext,
+                siteJar = playback.site.jar,
                 vodId = playback.detail.id,
                 vodName = playback.detail.name,
                 vodPic = playback.detail.pic,
@@ -1400,9 +1423,33 @@ private fun VodPlayerOverlay(
         playerError = null
         currentPosMs = pendingSeekMs
         durationMs = 0L
-        exoPlayer.setMediaItem(MediaItem.fromUri(episode.url))
-        exoPlayer.setPlaybackSpeed(playbackSpeed)
-        exoPlayer.prepare()
+        if (playback.site.type == 3) {
+            isResolving = true
+            val resolved = VodRepository.resolvePlayUrl(
+                site = playback.site,
+                flag = playback.line.name,
+                episodeUrl = episode.url,
+                allFlags = allLineNames,
+            )
+            isResolving = false
+            resolved.onSuccess { playRes ->
+                if (playRes.url.isBlank()) {
+                    playerError = "爬虫未返回有效播放地址"
+                    return@onSuccess
+                }
+                httpFactory.setDefaultRequestProperties(playRes.headers)
+                exoPlayer.setMediaItem(MediaItem.fromUri(playRes.url))
+                exoPlayer.setPlaybackSpeed(playbackSpeed)
+                exoPlayer.prepare()
+            }.onFailure { ex ->
+                playerError = "解析播放地址失败：${ex.message}"
+            }
+        } else {
+            httpFactory.setDefaultRequestProperties(emptyMap())
+            exoPlayer.setMediaItem(MediaItem.fromUri(episode.url))
+            exoPlayer.setPlaybackSpeed(playbackSpeed)
+            exoPlayer.prepare()
+        }
     }
 
     LaunchedEffect(playbackSpeed) {
@@ -1475,6 +1522,21 @@ private fun VodPlayerOverlay(
                 }
             },
         )
+
+        if (isResolving) {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color.Black.copy(alpha = 0.72f))
+                    .padding(horizontal = 20.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                CircularProgressIndicator()
+                Text("正在解析播放地址…", color = Color.White)
+            }
+        }
 
         if (playerError != null) {
             Column(

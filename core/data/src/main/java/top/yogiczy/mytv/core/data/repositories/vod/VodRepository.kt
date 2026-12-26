@@ -25,10 +25,12 @@ import top.yogiczy.mytv.core.data.entities.vod.VodHomeResult
 import top.yogiczy.mytv.core.data.entities.vod.VodItem
 import top.yogiczy.mytv.core.data.entities.vod.VodPageResult
 import top.yogiczy.mytv.core.data.entities.vod.VodPlayLine
+import top.yogiczy.mytv.core.data.entities.vod.VodPlayResult
 import top.yogiczy.mytv.core.data.entities.vod.VodRepoEntry
 import top.yogiczy.mytv.core.data.entities.vod.VodSearchResult
 import top.yogiczy.mytv.core.data.entities.vod.VodSite
 import java.io.IOException
+import java.net.URI
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 
@@ -101,6 +103,7 @@ object VodRepository {
         }
 
         // 情况 B：TVBox 配置 JSON（含 sites / lives 字段）
+        val spiderSpec = resolveRelativeJarSpec(trimmed, root.str("spider"))
         val sitesArray = root["sites"].asArrayOrNull() ?: JsonArray(emptyList())
         val livesArray = root["lives"].asArrayOrNull() ?: JsonArray(emptyList())
 
@@ -114,6 +117,8 @@ object VodRepository {
             val name = obj.str("name")
             val key = obj.str("key").ifEmpty { name }
             val searchable = (obj.intOrNull("searchable") ?: 1) != 0
+            val ext = obj["ext"].asRawExtString()
+            val siteJar = resolveRelativeJarSpec(trimmed, obj.str("jar")).ifEmpty { spiderSpec }
 
             if ((type == 1 || type == 0) && api.startsWith("http", ignoreCase = true)) {
                 directSites.add(
@@ -123,6 +128,20 @@ object VodRepository {
                         api = api,
                         type = type,
                         searchable = searchable,
+                        ext = ext,
+                        jar = siteJar,
+                    )
+                )
+            } else if (type == 3 && api.startsWith("csp_", ignoreCase = true) && siteJar.isNotEmpty()) {
+                directSites.add(
+                    VodSite(
+                        key = key,
+                        name = name.ifEmpty { key },
+                        api = api,
+                        type = 3,
+                        searchable = searchable,
+                        ext = ext,
+                        jar = siteJar,
                     )
                 )
             } else if (type == 3) {
@@ -132,6 +151,7 @@ object VodRepository {
 
         VodConfig(
             sourceUrl = trimmed,
+            spider = spiderSpec,
             sites = directSites,
             skippedSpiderCount = skippedSpiderCount,
             liveUrlCount = livesArray.size,
@@ -139,8 +159,11 @@ object VodRepository {
     }
 
     suspend fun fetchHome(site: VodSite): Result<VodHomeResult> = runCatching {
-        val url = appendQuery(site.api, "ac=detail&pg=1")
-        val root = fetchJsonObject(url)
+        val root = if (site.type == 3) {
+            parseJsonObject(SpiderLoader.homeContent(site, filter = false))
+        } else {
+            fetchJsonObject(appendQuery(site.api, "ac=detail&pg=1"))
+        }
         val categories = parseCategories(root)
         val items = parseVodItems(root)
         VodHomeResult(categories = categories, items = items)
@@ -151,12 +174,21 @@ object VodRepository {
         typeId: String,
         page: Int = 1,
     ): Result<VodPageResult> = runCatching {
-        val query = if (typeId.isBlank()) {
-            "ac=detail&pg=$page"
+        val root = if (site.type == 3) {
+            val raw = if (typeId.isBlank()) {
+                SpiderLoader.homeContent(site, filter = false)
+            } else {
+                SpiderLoader.categoryContent(site, typeId, page.toString(), filter = false)
+            }
+            parseJsonObject(raw)
         } else {
-            "ac=detail&t=${encode(typeId)}&pg=$page"
+            val query = if (typeId.isBlank()) {
+                "ac=detail&pg=$page"
+            } else {
+                "ac=detail&t=${encode(typeId)}&pg=$page"
+            }
+            fetchJsonObject(appendQuery(site.api, query))
         }
-        val root = fetchJsonObject(appendQuery(site.api, query))
         VodPageResult(
             items = parseVodItems(root),
             page = root.intOrNull("page") ?: page,
@@ -169,8 +201,12 @@ object VodRepository {
         keyword: String,
         page: Int = 1,
     ): Result<VodPageResult> = runCatching {
-        val url = appendQuery(site.api, "ac=detail&wd=${encode(keyword.trim())}&pg=$page")
-        val root = fetchJsonObject(url)
+        val root = if (site.type == 3) {
+            parseJsonObject(SpiderLoader.searchContent(site, keyword.trim(), quick = false))
+        } else {
+            val url = appendQuery(site.api, "ac=detail&wd=${encode(keyword.trim())}&pg=$page")
+            fetchJsonObject(url)
+        }
         VodPageResult(
             items = parseVodItems(root),
             page = root.intOrNull("page") ?: page,
@@ -201,8 +237,12 @@ object VodRepository {
     }
 
     suspend fun fetchDetail(site: VodSite, vodId: String): Result<VodDetail> = runCatching {
-        val url = appendQuery(site.api, "ac=detail&ids=${encode(vodId)}")
-        val root = fetchJsonObject(url)
+        val root = if (site.type == 3) {
+            parseJsonObject(SpiderLoader.detailContent(site, vodId))
+        } else {
+            val url = appendQuery(site.api, "ac=detail&ids=${encode(vodId)}")
+            fetchJsonObject(url)
+        }
         val list = root["list"].asArrayOrNull() ?: throw IOException("详情数据为空")
         val obj = list.firstOrNull().asObjectOrNull() ?: throw IOException("未找到该影片详情")
 
@@ -220,8 +260,26 @@ object VodRepository {
             playLines = parsePlayLines(
                 playFromRaw = obj.str("vod_play_from"),
                 playUrlRaw = obj.str("vod_play_url"),
+                allowNonHttpId = site.type == 3,
             ),
         )
+    }
+
+    suspend fun resolvePlayUrl(
+        site: VodSite,
+        flag: String,
+        episodeUrl: String,
+        allFlags: List<String>,
+    ): Result<VodPlayResult> = runCatching {
+        if (site.type != 3) {
+            return@runCatching VodPlayResult(url = episodeUrl)
+        }
+
+        val root = parseJsonObject(SpiderLoader.playerContent(site, flag, episodeUrl, allFlags))
+        val url = root.str("url")
+        val parse = root.intOrNull("parse") ?: 0
+        val headers = parseHeaders(root["header"])
+        VodPlayResult(url = url, headers = headers, parse = parse)
     }
 
     private fun parseCategories(root: JsonObject): List<VodCategory> {
@@ -260,7 +318,11 @@ object VodRepository {
         }
     }
 
-    private fun parsePlayLines(playFromRaw: String, playUrlRaw: String): List<VodPlayLine> {
+    private fun parsePlayLines(
+        playFromRaw: String,
+        playUrlRaw: String,
+        allowNonHttpId: Boolean = false,
+    ): List<VodPlayLine> {
         if (playUrlRaw.isBlank()) return emptyList()
         val lineNames = playFromRaw.split("$$$")
         val lineBodies = playUrlRaw.split("$$$")
@@ -277,7 +339,7 @@ object VodRepository {
                         } else {
                             "播放" to trimmed
                         }
-                        if (epUrl.startsWith("http", ignoreCase = true)) {
+                        if (epUrl.isNotEmpty() && (allowNonHttpId || epUrl.startsWith("http", ignoreCase = true))) {
                             add(VodEpisode(name = epName.ifEmpty { "第${size + 1}集" }, url = epUrl))
                         }
                     }
@@ -290,8 +352,28 @@ object VodRepository {
         }
     }
 
+    private fun parseHeaders(el: JsonElement?): Map<String, String> {
+        val obj = when (el) {
+            is JsonObject -> el
+            is JsonPrimitive -> el.contentOrNull?.takeIf { it.trimStart().startsWith("{") }?.let {
+                runCatching { json.parseToJsonElement(it) as? JsonObject }.getOrNull()
+            }
+            else -> null
+        } ?: return emptyMap()
+
+        return buildMap {
+            for ((k, v) in obj) {
+                val value = (v as? JsonPrimitive)?.contentOrNull ?: continue
+                if (k.isNotBlank() && value.isNotBlank()) put(k, value)
+            }
+        }
+    }
+
     private suspend fun fetchJsonObject(url: String): JsonObject {
-        val raw = fetchText(url)
+        return parseJsonObject(fetchText(url))
+    }
+
+    private fun parseJsonObject(raw: String): JsonObject {
         return try {
             json.parseToJsonElement(raw) as? JsonObject
                 ?: throw IOException("接口返回格式异常（非 JSON 对象）")
@@ -332,6 +414,24 @@ object VodRepository {
 
     private fun JsonObject.intOrNull(key: String): Int? =
         (this[key] as? JsonPrimitive)?.intOrNull
+
+    private fun JsonElement?.asRawExtString(): String = when (this) {
+        null -> ""
+        is JsonPrimitive -> contentOrNull?.trim().orEmpty()
+        else -> toString()
+    }
+
+    private fun resolveRelativeJarSpec(configUrl: String, jarSpec: String): String {
+        val trimmed = jarSpec.trim()
+        if (trimmed.isEmpty() || trimmed.startsWith("http", ignoreCase = true)) return trimmed
+        return runCatching {
+            val md5Idx = trimmed.indexOf(";md5;", ignoreCase = true)
+            val pathPart = if (md5Idx >= 0) trimmed.substring(0, md5Idx).trim() else trimmed
+            val suffix = if (md5Idx >= 0) trimmed.substring(md5Idx) else ""
+            val resolved = URI(configUrl).resolve(pathPart).toString()
+            resolved + suffix
+        }.getOrDefault(trimmed)
+    }
 
     /**
      * 兼容 TVBox 常见的 `任意前缀**<Base64>` 包装格式。

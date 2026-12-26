@@ -11,6 +11,8 @@ data class VodSite(
     val api: String = "",
     val type: Int = 1,
     val searchable: Boolean = true,
+    val ext: String = "",
+    val jar: String = "",
 )
 
 @Immutable
@@ -22,6 +24,7 @@ data class VodRepoEntry(
 @Immutable
 data class VodConfig(
     val sourceUrl: String = "",
+    val spider: String = "",
     val sites: List<VodSite> = emptyList(),
     val repoEntries: List<VodRepoEntry> = emptyList(),
     val skippedSpiderCount: Int = 0,
@@ -83,12 +86,22 @@ data class VodPageResult(
     val pageCount: Int,
 )
 
+@Immutable
+data class VodPlayResult(
+    val url: String,
+    val headers: Map<String, String> = emptyMap(),
+    val parse: Int = 0,
+)
+
 @Serializable
 @Immutable
 data class VodHistoryItem(
     val siteKey: String = "",
     val siteName: String = "",
     val siteApi: String = "",
+    val siteType: Int = 1,
+    val siteExt: String = "",
+    val siteJar: String = "",
     val vodId: String = "",
     val vodName: String = "",
     val vodPic: String = "",
@@ -106,6 +119,9 @@ data class VodFavoriteItem(
     val siteKey: String = "",
     val siteName: String = "",
     val siteApi: String = "",
+    val siteType: Int = 1,
+    val siteExt: String = "",
+    val siteJar: String = "",
     val vodId: String = "",
     val vodName: String = "",
     val vodPic: String = "",

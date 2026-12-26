@@ -1,0 +1,294 @@
+package top.yogiczy.mytv.core.data.repositories.vod
+
+import android.content.Context
+import dalvik.system.DexClassLoader
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import top.yogiczy.mytv.core.data.entities.vod.VodSite
+import top.yogiczy.mytv.core.data.utils.Logger
+import java.io.File
+import java.io.IOException
+import java.lang.reflect.Method
+import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
+
+/**
+ * TVBox / CatVod `type=3` JAR 爬虫动态加载器。
+ *
+ * 兼容标准 `com.github.catvod.spider.<Name>` 类与 `Init.init(Context)`，
+ * 支持 `<url>;md5;<hex>` 校验与常见的图片头伪装（自动定位 `PK\x03\x04` ZIP 起始偏移）。
+ */
+object SpiderLoader {
+    private const val TVBOX_USER_AGENT = "okhttp/3.12.11"
+    private const val SPIDER_PKG = "com.github.catvod.spider."
+
+    private val log = Logger.create(SpiderLoader::class.java.simpleName)
+
+    @Volatile
+    private var appContext: Context? = null
+
+    private val jarMutex = Mutex()
+    private val classLoaders = ConcurrentHashMap<String, DexClassLoader>()
+    private val spiderCache = ConcurrentHashMap<String, Any>()
+
+    private val httpClient = OkHttpClient.Builder()
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(25, TimeUnit.SECONDS)
+        .followRedirects(true)
+        .build()
+
+    fun init(context: Context) {
+        appContext = context.applicationContext
+    }
+
+    suspend fun homeContent(site: VodSite, filter: Boolean = false): String =
+        withContext(Dispatchers.IO) {
+            val spider = getOrCreateSpider(site)
+            val method = findMethod(spider.javaClass, "homeContent", Boolean::class.javaPrimitiveType)
+                ?: throw IOException("爬虫不支持 homeContent: ${site.api}")
+            (method.invoke(spider, filter) as? String).orEmpty()
+        }
+
+    suspend fun categoryContent(
+        site: VodSite,
+        tid: String,
+        pg: String,
+        filter: Boolean = false,
+        extend: HashMap<String, String> = HashMap(),
+    ): String = withContext(Dispatchers.IO) {
+        val spider = getOrCreateSpider(site)
+        val method = findMethod(
+            spider.javaClass,
+            "categoryContent",
+            String::class.java,
+            String::class.java,
+            Boolean::class.javaPrimitiveType,
+            HashMap::class.java,
+        ) ?: throw IOException("爬虫不支持 categoryContent: ${site.api}")
+        (method.invoke(spider, tid, pg, filter, extend) as? String).orEmpty()
+    }
+
+    suspend fun detailContent(site: VodSite, vodId: String): String =
+        withContext(Dispatchers.IO) {
+            val spider = getOrCreateSpider(site)
+            val method = findMethod(spider.javaClass, "detailContent", List::class.java)
+                ?: throw IOException("爬虫不支持 detailContent: ${site.api}")
+            (method.invoke(spider, ArrayList(listOf(vodId))) as? String).orEmpty()
+        }
+
+    suspend fun searchContent(site: VodSite, keyword: String, quick: Boolean = false): String =
+        withContext(Dispatchers.IO) {
+            val spider = getOrCreateSpider(site)
+            val m1 = findMethod(
+                spider.javaClass,
+                "searchContent",
+                String::class.java,
+                Boolean::class.javaPrimitiveType,
+            )
+            if (m1 != null) {
+                return@withContext (m1.invoke(spider, keyword, quick) as? String).orEmpty()
+            }
+            val m2 = findMethod(
+                spider.javaClass,
+                "searchContent",
+                String::class.java,
+                Boolean::class.javaPrimitiveType,
+                String::class.java,
+            )
+            if (m2 != null) {
+                return@withContext (m2.invoke(spider, keyword, quick, "1") as? String).orEmpty()
+            }
+            throw IOException("爬虫不支持 searchContent: ${site.api}")
+        }
+
+    suspend fun playerContent(
+        site: VodSite,
+        flag: String,
+        id: String,
+        flags: List<String>,
+    ): String = withContext(Dispatchers.IO) {
+        val spider = getOrCreateSpider(site)
+        val method = findMethod(
+            spider.javaClass,
+            "playerContent",
+            String::class.java,
+            String::class.java,
+            List::class.java,
+        ) ?: throw IOException("爬虫不支持 playerContent: ${site.api}")
+        (method.invoke(spider, flag, id, ArrayList(flags)) as? String).orEmpty()
+    }
+
+    private suspend fun getOrCreateSpider(site: VodSite): Any {
+        val context = appContext ?: throw IOException("SpiderLoader 尚未初始化")
+        val jarSpec = site.jar.trim()
+        if (jarSpec.isEmpty()) {
+            throw IOException("站点 ${site.name} 缺少 spider JAR 地址")
+        }
+
+        val cacheKey = "$jarSpec|${site.api}|${site.ext}"
+        spiderCache[cacheKey]?.let { return it }
+
+        val loader = getOrLoadClassLoader(context, jarSpec)
+        val simpleName = site.api.removePrefix("csp_").trim()
+        if (simpleName.isEmpty()) {
+            throw IOException("无效的爬虫类名: ${site.api}")
+        }
+        val className = "$SPIDER_PKG$simpleName"
+        val spiderClass = try {
+            loader.loadClass(className)
+        } catch (ex: ClassNotFoundException) {
+            throw IOException("JAR 中未找到爬虫类: $className")
+        }
+
+        val instance = spiderClass.getDeclaredConstructor().newInstance()
+        invokeSpiderInit(instance, context, site.ext)
+        spiderCache[cacheKey] = instance
+        return instance
+    }
+
+    private fun invokeSpiderInit(instance: Any, context: Context, ext: String) {
+        val cls = instance.javaClass
+        val initWithContextAndExt = findMethod(cls, "init", Context::class.java, String::class.java)
+        if (initWithContextAndExt != null) {
+            initWithContextAndExt.invoke(instance, context, ext)
+            return
+        }
+        val initWithContext = findMethod(cls, "init", Context::class.java)
+        if (initWithContext != null) {
+            initWithContext.invoke(instance, context)
+            return
+        }
+        val initWithExt = findMethod(cls, "init", String::class.java)
+        if (initWithExt != null) {
+            initWithExt.invoke(instance, ext)
+        }
+    }
+
+    private suspend fun getOrLoadClassLoader(context: Context, jarSpec: String): DexClassLoader {
+        val (jarUrl, expectedMd5) = parseJarSpec(jarSpec)
+        classLoaders[jarUrl]?.let { return it }
+
+        return jarMutex.withLock {
+            classLoaders[jarUrl]?.let { return@withLock it }
+
+            val jarFile = ensureJarDownloaded(context, jarUrl, expectedMd5)
+            // Android 14+ (API 34+) 要求 DexClassLoader 加载的 dex/jar 必须只读
+            jarFile.setReadOnly()
+
+            val optDir = File(context.codeCacheDir, "tvbox_dex/${jarUrl.hashCode().toUInt().toString(16)}")
+                .apply { mkdirs() }
+
+            val loader = DexClassLoader(
+                jarFile.absolutePath,
+                optDir.absolutePath,
+                null,
+                context.classLoader,
+            )
+
+            // 标准 TVBox 约定：加载后先调用 com.github.catvod.spider.Init.init(Context)
+            runCatching {
+                val initCls = loader.loadClass("${SPIDER_PKG}Init")
+                val initMethod = initCls.getMethod("init", Context::class.java)
+                initMethod.invoke(null, context)
+            }.onFailure { ex ->
+                log.w("调用 spider Init.init(Context) 失败（部分 JAR 可忽略）: ${ex.message}")
+            }
+
+            classLoaders[jarUrl] = loader
+            loader
+        }
+    }
+
+    private fun ensureJarDownloaded(context: Context, jarUrl: String, expectedMd5: String?): File {
+        val dir = File(context.cacheDir, "tvbox_jars").apply { mkdirs() }
+        val fileName = "${expectedMd5 ?: jarUrl.hashCode().toUInt().toString(16)}.jar"
+        val target = File(dir, fileName)
+
+        if (target.exists() && target.length() > 100) {
+            if (expectedMd5.isNullOrBlank() || md5Hex(target).equals(expectedMd5, ignoreCase = true)) {
+                return target
+            }
+        }
+
+        if (!jarUrl.startsWith("http", ignoreCase = true)) {
+            throw IOException("不支持的 spider JAR 协议: $jarUrl")
+        }
+
+        log.i("下载 TVBox spider JAR: $jarUrl")
+        val request = Request.Builder()
+            .url(jarUrl)
+            .header("User-Agent", TVBOX_USER_AGENT)
+            .get()
+            .build()
+
+        val bytes = httpClient.newCall(request).execute().use { resp ->
+            if (!resp.isSuccessful) {
+                throw IOException("下载 spider JAR 失败: HTTP ${resp.code}")
+            }
+            resp.body?.bytes() ?: throw IOException("spider JAR 响应为空")
+        }
+
+        val zipStart = findZipHeaderOffset(bytes)
+        val payload = if (zipStart > 0) bytes.copyOfRange(zipStart, bytes.size) else bytes
+
+        val tmp = File(dir, "$fileName.tmp")
+        if (target.exists()) target.setWritable(true)
+        tmp.writeBytes(payload)
+        if (!tmp.renameTo(target)) {
+            target.writeBytes(payload)
+            tmp.delete()
+        }
+        return target
+    }
+
+    private fun parseJarSpec(spec: String): Pair<String, String?> {
+        val idx = spec.indexOf(";md5;", ignoreCase = true)
+        return if (idx >= 0) {
+            val url = spec.substring(0, idx).trim()
+            val md5 = spec.substring(idx + 5).trim().ifEmpty { null }
+            url to md5
+        } else {
+            spec.trim() to null
+        }
+    }
+
+    private fun findZipHeaderOffset(bytes: ByteArray): Int {
+        val limit = (bytes.size - 4).coerceAtMost(4096)
+        for (i in 0..limit) {
+            if (bytes[i] == 0x50.toByte() &&
+                bytes[i + 1] == 0x4B.toByte() &&
+                bytes[i + 2] == 0x03.toByte() &&
+                bytes[i + 3] == 0x04.toByte()
+            ) {
+                return i
+            }
+        }
+        return -1
+    }
+
+    private fun md5Hex(file: File): String {
+        val digest = MessageDigest.getInstance("MD5")
+        file.inputStream().use { input ->
+            val buf = ByteArray(8192)
+            while (true) {
+                val read = input.read(buf)
+                if (read <= 0) break
+                digest.update(buf, 0, read)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    private fun findMethod(cls: Class<*>, name: String, vararg params: Class<*>?): Method? {
+        return try {
+            cls.getMethod(name, *params)
+        } catch (_: NoSuchMethodException) {
+            null
+        }
+    }
+}
