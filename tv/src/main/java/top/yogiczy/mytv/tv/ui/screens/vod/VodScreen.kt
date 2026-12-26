@@ -88,6 +88,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -1863,6 +1864,8 @@ private fun VodPlayerOverlay(
     var showControlsDrawer by remember { mutableStateOf(false) }
     var playerError by remember { mutableStateOf<String?>(null) }
     var isResolving by remember { mutableStateOf(false) }
+    var lastPlayUrl by remember { mutableStateOf("") }
+    var lastPlayParse by remember { mutableIntStateOf(0) }
 
     val episode: VodEpisode = playback.line.episodes[currentIdx]
     val allLineNames = remember(playback.detail.playLines) {
@@ -1938,7 +1941,17 @@ private fun VodPlayerOverlay(
             }
 
             override fun onPlayerError(error: PlaybackException) {
-                playerError = error.localizedMessage ?: "播放失败（${error.errorCodeName}）"
+                val httpCode = (error.cause as? HttpDataSource.InvalidResponseCodeException)?.responseCode
+                val causeMsg = error.cause?.message?.take(60)
+                val shortUrl = lastPlayUrl.take(64)
+                val details = buildList {
+                    add(error.errorCodeName)
+                    if (httpCode != null) add("HTTP $httpCode")
+                    if (lastPlayParse == 1) add("parse=1")
+                    if (lastPlayUrl.contains("127.0.0.1:9978")) add("本地代理")
+                    if (!causeMsg.isNullOrBlank()) add(causeMsg)
+                }.joinToString(" · ")
+                playerError = if (shortUrl.isNotBlank()) "$details\n$shortUrl" else details
             }
         }
         exoPlayer.addListener(listener)
@@ -1963,11 +1976,28 @@ private fun VodPlayerOverlay(
             )
             isResolving = false
             resolved.onSuccess { playRes ->
+                lastPlayUrl = playRes.url
+                lastPlayParse = playRes.parse
                 if (playRes.url.isBlank()) {
                     playerError = "爬虫未返回有效播放地址"
                     return@onSuccess
                 }
-                httpFactory.setDefaultRequestProperties(playRes.headers)
+                val isDirectStream = playRes.url.contains(".m3u8", ignoreCase = true) ||
+                    playRes.url.contains(".mp4", ignoreCase = true) ||
+                    playRes.url.contains(".flv", ignoreCase = true) ||
+                    playRes.url.contains(".mkv", ignoreCase = true) ||
+                    playRes.url.contains("127.0.0.1:9978")
+                if (playRes.parse == 1 && !isDirectStream) {
+                    playerError = "该线路返回的是网页嗅探地址（parse=1），暂不支持直连播放\n${playRes.url.take(64)}"
+                    return@onSuccess
+                }
+
+                val ua = playRes.headers.entries
+                    .firstOrNull { it.key.equals("User-Agent", ignoreCase = true) }?.value
+                val otherHeaders = playRes.headers
+                    .filterKeys { !it.equals("User-Agent", ignoreCase = true) }
+                httpFactory.setUserAgent(ua ?: "okhttp/3.12.11")
+                httpFactory.setDefaultRequestProperties(otherHeaders)
                 exoPlayer.setMediaItem(MediaItem.fromUri(playRes.url))
                 exoPlayer.setPlaybackSpeed(playbackSpeed)
                 exoPlayer.prepare()
@@ -1975,6 +2005,9 @@ private fun VodPlayerOverlay(
                 playerError = "解析播放地址失败：${ex.message}"
             }
         } else {
+            lastPlayUrl = episode.url
+            lastPlayParse = 0
+            httpFactory.setUserAgent("okhttp/3.12.11")
             httpFactory.setDefaultRequestProperties(emptyMap())
             exoPlayer.setMediaItem(MediaItem.fromUri(episode.url))
             exoPlayer.setPlaybackSpeed(playbackSpeed)

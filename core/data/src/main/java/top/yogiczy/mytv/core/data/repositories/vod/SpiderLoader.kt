@@ -125,6 +125,34 @@ object SpiderLoader {
         (method.invoke(spider, flag, id, ArrayList(flags)) as? String).orEmpty()
     }
 
+    /**
+     * 调用已加载 Spider JAR 的本地代理处理函数（供 127.0.0.1:9978/proxy 回调）。
+     * 优先尝试静态 `com.github.catvod.spider.Proxy.proxy(Map)`，再回退到已实例化的 spider.proxyLocal(Map)。
+     */
+    suspend fun proxyLocal(params: Map<String, String>): Array<Any?>? = withContext(Dispatchers.IO) {
+        val javaParams = HashMap(params)
+        for (loader in classLoaders.values) {
+            runCatching {
+                val proxyCls = loader.loadClass("${SPIDER_PKG}Proxy")
+                val method = findMethod(proxyCls, "proxy", Map::class.java)
+                val res = method?.invoke(null, javaParams) as? Array<*>
+                if (res != null && res.size >= 3) {
+                    return@withContext Array<Any?>(res.size) { res[it] }
+                }
+            }
+        }
+        for (spider in spiderCache.values) {
+            runCatching {
+                val method = findMethod(spider.javaClass, "proxyLocal", Map::class.java)
+                val res = method?.invoke(spider, javaParams) as? Array<*>
+                if (res != null && res.size >= 3) {
+                    return@withContext Array<Any?>(res.size) { res[it] }
+                }
+            }
+        }
+        null
+    }
+
     private suspend fun getOrCreateSpider(site: VodSite): Any {
         val context = appContext ?: throw IOException("SpiderLoader 尚未初始化")
         val jarSpec = site.jar.trim()
