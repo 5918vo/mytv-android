@@ -120,6 +120,11 @@ object VodRepository {
             val ext = obj["ext"].asRawExtString()
             val siteJar = resolveRelativeJarSpec(trimmed, obj.str("jar")).ifEmpty { spiderSpec }
 
+            if (isUtilitySite(key = key, name = name, api = api)) {
+                skippedSpiderCount++
+                continue
+            }
+
             if ((type == 1 || type == 0) && api.startsWith("http", ignoreCase = true)) {
                 directSites.add(
                     VodSite(
@@ -419,6 +424,25 @@ object VodRepository {
         null -> ""
         is JsonPrimitive -> contentOrNull?.trim().orEmpty()
         else -> toString()
+    }
+
+    private fun isUtilitySite(key: String, name: String, api: String): Boolean {
+        val apiLower = api.lowercase()
+        val apiKeywords = listOf(
+            "csp_config",
+            "csp_push",
+            "csp_market",
+            "csp_local",
+            "csp_doudou",
+            "csp_mypan",
+            "csp_alipush",
+            "csp_woggconfig",
+        )
+        if (apiKeywords.any { apiLower.startsWith(it) }) return true
+
+        val text = "$key $name"
+        val nameKeywords = listOf("配置", "云盘", "推送", "切源", "点我", "提示", "说明", "公告", "片单")
+        return nameKeywords.any { text.contains(it) }
     }
 
     private fun resolveRelativeJarSpec(configUrl: String, jarSpec: String): String {

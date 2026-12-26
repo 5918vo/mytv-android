@@ -178,6 +178,8 @@ fun VodScreen(
     var historyList by remember { mutableStateOf(Configs.vodHistoryList) }
     var favoriteList by remember { mutableStateOf(Configs.vodFavoriteList) }
     var sourceList by remember { mutableStateOf(Configs.vodSourceList) }
+    var emptySiteKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var emptyCategoryIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var loadJob by remember { mutableStateOf<Job?>(null) }
     var listJob by remember { mutableStateOf<Job?>(null) }
 
@@ -189,9 +191,15 @@ fun VodScreen(
             items = if (append) (items + pageRes.items).distinctBy { it.id } else pageRes.items
             currentPage = pageRes.page
             pageCount = pageRes.pageCount
-            if (items.isEmpty()) errorMessage = "该分类暂无影片"
+            if (items.isEmpty()) {
+                if (typeId.isNotBlank()) emptyCategoryIds = emptyCategoryIds + typeId
+                errorMessage = "该分类暂无影片"
+            }
         }.onFailure { ex ->
-            if (!append) errorMessage = "加载分类失败：${ex.message}"
+            if (!append) {
+                if (typeId.isNotBlank()) emptyCategoryIds = emptyCategoryIds + typeId
+                errorMessage = "加载分类失败：${ex.message}"
+            }
         }
         isLoading = false
         isLoadingMore = false
@@ -203,6 +211,7 @@ fun VodScreen(
         categories = emptyList()
         items = emptyList()
         selectedCategoryId = ""
+        emptyCategoryIds = emptySet()
         currentPage = 1
         pageCount = 1
         val res = VodRepository.fetchHome(site)
@@ -212,10 +221,12 @@ fun VodScreen(
             // 同时拉一下首页 pageCount（兼容部分 CMS 首页未带总数）
             pageCount = if (home.items.size >= 18) 99 else 1
             if (items.isEmpty()) {
-                errorMessage = "该站点暂未返回影片列表"
+                emptySiteKeys = emptySiteKeys + site.key
+                errorMessage = "「${site.name}」暂无影片，已自动隐藏"
             }
         }.onFailure { ex ->
-            errorMessage = "加载站点失败：${ex.message}"
+            emptySiteKeys = emptySiteKeys + site.key
+            errorMessage = "「${site.name}」加载失败，已自动隐藏：${ex.message}"
         }
         isLoading = false
     }
@@ -235,6 +246,8 @@ fun VodScreen(
             categories = emptyList()
             items = emptyList()
             selectedSiteIdx = 0
+            emptySiteKeys = emptySet()
+            emptyCategoryIds = emptySet()
             if (!keepSubRepos) repoEntries = emptyList()
 
             val configRes = VodRepository.fetchConfig(targetUrl)
@@ -316,14 +329,22 @@ fun VodScreen(
         reloadAll()
     }
 
-    val sites = vodConfig?.sites.orEmpty()
-    val currentSite = sites.getOrNull(selectedSiteIdx)
+    val allSites = vodConfig?.sites.orEmpty()
+    val sites = remember(allSites, emptySiteKeys) {
+        val filtered = allSites.filterNot { it.key in emptySiteKeys }
+        if (filtered.isNotEmpty()) filtered else allSites
+    }
+    val safeSiteIdx = selectedSiteIdx.coerceIn(0, (sites.size - 1).coerceAtLeast(0))
+    val currentSite = sites.getOrNull(safeSiteIdx)
+    val visibleCategories = remember(categories, emptyCategoryIds) {
+        categories.filterNot { it.id.isNotBlank() && it.id in emptyCategoryIds }
+    }
     val siteListState = rememberLazyListState()
     val categoryListState = rememberLazyListState()
     val searchBtnRequester = remember { FocusRequester() }
     val firstPosterRequester = remember { FocusRequester() }
     val siteRequesters = remember(sites.size) { List(sites.size) { FocusRequester() } }
-    val catRequesters = remember(categories.size) { List(categories.size) { FocusRequester() } }
+    val catRequesters = remember(visibleCategories.size) { List(visibleCategories.size) { FocusRequester() } }
     var lastFocusedSiteIdx by remember { mutableIntStateOf(0) }
     var lastFocusedCatIdx by remember { mutableIntStateOf(0) }
 
@@ -342,12 +363,12 @@ fun VodScreen(
     }
 
     fun focusSitesBand() {
-        val target = selectedSiteIdx.takeIf { it in siteRequesters.indices } ?: lastFocusedSiteIdx
+        val target = safeSiteIdx.takeIf { it in siteRequesters.indices } ?: lastFocusedSiteIdx
         focusLazyItem(siteListState, siteRequesters, target)
     }
 
     fun focusCategoriesBand() {
-        val catSelectedIdx = categories.indexOfFirst { it.id == selectedCategoryId }
+        val catSelectedIdx = visibleCategories.indexOfFirst { it.id == selectedCategoryId }
         val target = catSelectedIdx.takeIf { it in catRequesters.indices } ?: lastFocusedCatIdx
         focusLazyItem(categoryListState, catRequesters, target)
     }
@@ -495,7 +516,7 @@ fun VodScreen(
                         if (ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionDown) {
                             when {
                                 sites.size > 1 -> focusSitesBand()
-                                categories.isNotEmpty() -> focusCategoriesBand()
+                                visibleCategories.isNotEmpty() -> focusCategoriesBand()
                                 items.isNotEmpty() -> firstPosterRequester.saveRequestFocus()
                             }
                             true
@@ -579,7 +600,7 @@ fun VodScreen(
                                         }
                                         Key.DirectionDown -> {
                                             when {
-                                                categories.isNotEmpty() -> focusCategoriesBand()
+                                                visibleCategories.isNotEmpty() -> focusCategoriesBand()
                                                 items.isNotEmpty() -> firstPosterRequester.saveRequestFocus()
                                             }
                                             true
@@ -602,14 +623,14 @@ fun VodScreen(
             }
 
             // 横向分类胶囊 Tab（显式方向键交接）
-            if (categories.isNotEmpty() && currentSite != null) {
+            if (visibleCategories.isNotEmpty() && currentSite != null) {
                 LazyRow(
                     state = categoryListState,
                     modifier = Modifier.fillMaxWidth(),
                     contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    itemsIndexed(categories, key = { idx, c -> "${idx}_${c.id}" }) { idx, cat ->
+                    itemsIndexed(visibleCategories, key = { idx, c -> "${idx}_${c.id}" }) { idx, cat ->
                         GlassPillTab(
                             modifier = Modifier
                                 .focusRequester(catRequesters[idx])
@@ -622,7 +643,7 @@ fun VodScreen(
                                             true
                                         }
                                         Key.DirectionRight -> {
-                                            if (idx < categories.lastIndex) focusLazyItem(categoryListState, catRequesters, idx + 1)
+                                            if (idx < visibleCategories.lastIndex) focusLazyItem(categoryListState, catRequesters, idx + 1)
                                             true
                                         }
                                         Key.DirectionUp -> {
@@ -701,7 +722,7 @@ fun VodScreen(
                                         .onPreviewKeyEvent { ev ->
                                             if (ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionUp && idx < 5) {
                                                 when {
-                                                    categories.isNotEmpty() -> focusCategoriesBand()
+                                                    visibleCategories.isNotEmpty() -> focusCategoriesBand()
                                                     sites.size > 1 -> focusSitesBand()
                                                     else -> searchBtnRequester.saveRequestFocus()
                                                 }
@@ -840,6 +861,11 @@ fun VodScreen(
                     currentUrl = sourceUrl,
                     sourceList = sourceList,
                     repoEntries = repoEntries,
+                    hiddenEmptyCount = emptySiteKeys.size,
+                    onResetEmptySites = {
+                        emptySiteKeys = emptySet()
+                        emptyCategoryIds = emptySet()
+                    },
                     onSelectSubRepo = { selected ->
                         showSourceDrawer = false
                         reloadAll(selected, keepSubRepos = true)
@@ -1141,6 +1167,8 @@ private fun VodSourceDrawerContent(
     currentUrl: String,
     sourceList: List<String>,
     repoEntries: List<VodRepoEntry>,
+    hiddenEmptyCount: Int = 0,
+    onResetEmptySites: () -> Unit = {},
     onSelectSubRepo: (String) -> Unit,
     onSelectSource: (String) -> Unit,
 ) {
@@ -1157,6 +1185,14 @@ private fun VodSourceDrawerContent(
             style = MaterialTheme.typography.bodySmall,
             color = Color.White.copy(alpha = 0.65f),
         )
+
+        if (hiddenEmptyCount > 0) {
+            GlassPillTab(
+                title = "重置已隐藏空站点（$hiddenEmptyCount）",
+                isSelected = false,
+                onClick = onResetEmptySites,
+            )
+        }
 
         LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (repoEntries.isNotEmpty()) {
