@@ -228,11 +228,24 @@ fun VodScreen(
     var showSiteMenuDrawer by remember { mutableStateOf(false) }
     var showFilterDrawer by remember { mutableStateOf(false) }
     var showSearchDrawer by remember { mutableStateOf(false) }
-    var searchInitialKeyword by remember { mutableStateOf("") }
-    var searchExcludeSiteKey by remember { mutableStateOf<String?>(null) }
-    var searchTriggerNonce by remember { mutableIntStateOf(0) }
+    var searchQuery by remember { mutableStateOf("") }
+    var searchResults by remember { mutableStateOf<List<VodSearchResult>>(emptyList()) }
+    var searchSearching by remember { mutableStateOf(false) }
+    var searchTip by remember { mutableStateOf<String?>(null) }
+    var searchJob by remember { mutableStateOf<Job?>(null) }
+    var pendingAutoSearchExcludeKey by remember { mutableStateOf<String?>(null) }
+    var lastSelectedSearchIdx by remember { mutableIntStateOf(-1) }
+    val searchResultListState = rememberLazyListState()
+
     var showHistoryDrawer by remember { mutableStateOf(false) }
+    var lastSelectedHistoryIdx by remember { mutableIntStateOf(-1) }
+    val historyListState = rememberLazyListState()
+
     var showFavoriteDrawer by remember { mutableStateOf(false) }
+    var lastSelectedFavoriteIdx by remember { mutableIntStateOf(-1) }
+    val favoriteListState = rememberLazyListState()
+
+    var returnDrawerAfterDetail by remember { mutableStateOf<String?>(null) }
     var showSourceDrawer by remember { mutableStateOf(false) }
     var repoEntries by remember { mutableStateOf<List<VodRepoEntry>>(emptyList()) }
 
@@ -245,23 +258,73 @@ fun VodScreen(
     var listJob by remember { mutableStateOf<Job?>(null) }
     val posterGridState = rememberLazyGridState()
 
+    fun runSearch(targetKeyword: String = searchQuery, excludeKey: String? = null) {
+        val q = targetKeyword.trim()
+        val sitesToSearch = vodConfig?.sites.orEmpty()
+        if (sitesToSearch.isEmpty()) {
+            searchTip = "点播源尚未加载完成，请稍候…"
+            pendingAutoSearchExcludeKey = excludeKey
+            return
+        }
+        if (q.isEmpty()) {
+            searchTip = "请输入影片关键词"
+            return
+        }
+        pendingAutoSearchExcludeKey = null
+        searchJob?.cancel()
+        searchSearching = true
+        searchTip = null
+        searchResults = emptyList()
+        lastSelectedSearchIdx = -1
+        searchJob = coroutineScope.launch {
+            val found = VodRepository.searchAll(
+                sites = sitesToSearch,
+                keyword = q,
+                excludeSiteKey = excludeKey,
+            )
+            searchResults = found
+            if (found.isEmpty()) searchTip = "未找到「$q」相关影片"
+            searchSearching = false
+        }
+    }
+
     fun openSearch(
         keyword: String = "",
         excludeSiteKey: String? = null,
         autoSearch: Boolean = false,
     ) {
         val trimmed = keyword.trim()
-        searchInitialKeyword = trimmed
-        searchExcludeSiteKey = excludeSiteKey
-        if (autoSearch && trimmed.isNotEmpty()) {
-            searchTriggerNonce++
-        }
+        returnDrawerAfterDetail = null
         showSiteMenuDrawer = false
         showFilterDrawer = false
         showHistoryDrawer = false
         showFavoriteDrawer = false
         showSourceDrawer = false
         showSearchDrawer = true
+        if (autoSearch && trimmed.isNotEmpty()) {
+            searchQuery = trimmed
+            lastSelectedSearchIdx = -1
+            runSearch(trimmed, excludeSiteKey)
+        } else if (trimmed.isNotEmpty()) {
+            searchQuery = trimmed
+            lastSelectedSearchIdx = -1
+        } else {
+            lastSelectedSearchIdx = -1
+        }
+    }
+
+    fun restoreDrawer(drawerType: String?) {
+        when (drawerType) {
+            "search" -> showSearchDrawer = true
+            "favorite" -> {
+                favoriteList = Configs.vodFavoriteList
+                showFavoriteDrawer = true
+            }
+            "history" -> {
+                historyList = Configs.vodHistoryList
+                showHistoryDrawer = true
+            }
+        }
     }
 
     suspend fun loadCategoryItems(
@@ -393,6 +456,7 @@ fun VodScreen(
         vodId: String,
         fallbackName: String = "",
         allowSearchFallback: Boolean = false,
+        fromDrawer: String? = null,
     ) {
         if (vodId.startsWith("msearch:", ignoreCase = true) && fallbackName.isNotBlank()) {
             openSearch(
@@ -418,6 +482,7 @@ fun VodScreen(
                         return@onSuccess
                     }
                 }
+                returnDrawerAfterDetail = fromDrawer
                 activeLineIdx = 0
                 activeDetail = site to detail
             }.onFailure { ex ->
@@ -430,12 +495,15 @@ fun VodScreen(
                 } else {
                     val msg = "获取详情失败：${ex.message}"
                     Snackbar.show(msg, type = SnackbarType.ERROR)
+                    if (fromDrawer != null) {
+                        restoreDrawer(fromDrawer)
+                    }
                 }
             }
         }
     }
 
-    fun resumeFromHistory(history: VodHistoryItem) {
+    fun resumeFromHistory(history: VodHistoryItem, fromDrawer: String? = "history") {
         val site = VodSite(
             key = history.siteKey,
             name = history.siteName,
@@ -452,6 +520,7 @@ fun VodScreen(
             res.onSuccess { detail ->
                 val matchedLine = detail.playLines.firstOrNull { it.name == history.lineName }
                     ?: detail.playLines.firstOrNull()
+                returnDrawerAfterDetail = fromDrawer
                 if (matchedLine != null && matchedLine.episodes.isNotEmpty()) {
                     val epIdx = history.episodeIdx.coerceIn(0, matchedLine.episodes.lastIndex)
                     activePlayback = ActiveVodPlayback(
@@ -465,13 +534,26 @@ fun VodScreen(
                     activeDetail = site to detail
                 }
             }.onFailure { ex ->
-                errorMessage = "恢复播放失败：${ex.message}"
+                val msg = "恢复播放失败：${ex.message}"
+                Snackbar.show(msg, type = SnackbarType.ERROR)
+                if (fromDrawer != null) {
+                    restoreDrawer(fromDrawer)
+                }
             }
         }
     }
 
     LaunchedEffect(Unit) {
         reloadAll()
+    }
+
+    // 若点播源刚加载完成且搜索抽屉正在等待自动搜索，立即触发一次
+    LaunchedEffect(vodConfig?.sites?.size) {
+        if (showSearchDrawer && searchQuery.isNotBlank() && searchResults.isEmpty() &&
+            !searchSearching && !vodConfig?.sites.isNullOrEmpty() && searchTip != null
+        ) {
+            runSearch(searchQuery, pendingAutoSearchExcludeKey)
+        }
     }
 
     // 监听手机网页端推送的点播搜索关键词
@@ -481,6 +563,7 @@ fun VodScreen(
             if (trimmed.isNotEmpty()) {
                 activePlayback = null
                 activeDetail = null
+                returnDrawerAfterDetail = null
                 openSearch(
                     keyword = trimmed,
                     excludeSiteKey = null,
@@ -629,6 +712,11 @@ fun VodScreen(
             onClose = {
                 activePlayback = null
                 historyList = Configs.vodHistoryList
+                if (activeDetail == null && returnDrawerAfterDetail != null) {
+                    val target = returnDrawerAfterDetail
+                    returnDrawerAfterDetail = null
+                    restoreDrawer(target)
+                }
             },
         )
         return
@@ -650,7 +738,14 @@ fun VodScreen(
             detail = detail,
             savedHistory = saved,
             isFavorited = isFavorited,
-            onBack = { activeDetail = null },
+            onBack = {
+                activeDetail = null
+                val target = returnDrawerAfterDetail
+                returnDrawerAfterDetail = null
+                if (target != null) {
+                    restoreDrawer(target)
+                }
+            },
             onToggleFavorite = {
                 Configs.toggleVodFavorite(
                     VodFavoriteItem(
@@ -780,7 +875,7 @@ fun VodScreen(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier
                         .weight(1f)
                         .padding(end = 12.dp),
@@ -793,6 +888,11 @@ fun VodScreen(
                         fontWeight = FontWeight.SemiBold,
                     )
                     currentSite?.let { site ->
+                        Text(
+                            text = "·",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = Color.White.copy(alpha = 0.42f),
+                        )
                         VodSiteSelectorPill(
                             siteName = site.name,
                             siteCount = sites.size,
@@ -849,27 +949,35 @@ fun VodScreen(
                             },
                         icon = Icons.Default.Search,
                         label = "搜索",
+                        borderless = true,
                         onClick = { openSearch(keyword = "", excludeSiteKey = null, autoSearch = false) },
                     )
                     GlassActionButton(
                         icon = Icons.Default.Favorite,
                         label = "收藏",
+                        borderless = true,
                         onClick = {
                             favoriteList = Configs.vodFavoriteList
+                            lastSelectedFavoriteIdx = -1
+                            returnDrawerAfterDetail = null
                             showFavoriteDrawer = true
                         },
                     )
                     GlassActionButton(
                         icon = Icons.Default.History,
                         label = "历史",
+                        borderless = true,
                         onClick = {
                             historyList = Configs.vodHistoryList
+                            lastSelectedHistoryIdx = -1
+                            returnDrawerAfterDetail = null
                             showHistoryDrawer = true
                         },
                     )
                     GlassActionButton(
                         icon = Icons.Default.SwapHoriz,
                         label = "换源",
+                        borderless = true,
                         onClick = {
                             sourceList = Configs.vodSourceList
                             showSourceDrawer = true
@@ -878,11 +986,13 @@ fun VodScreen(
                     GlassActionButton(
                         icon = Icons.Default.Refresh,
                         label = "刷新",
+                        borderless = true,
                         onClick = { reloadAll() },
                     )
                     GlassActionButton(
                         icon = Icons.Default.LiveTv,
                         label = "直播",
+                        borderless = true,
                         onClick = onSwitchToLive,
                     )
                 }
@@ -1191,7 +1301,7 @@ fun VodScreen(
             }
         }
 
-        // 跨站点聚合搜索抽屉
+        // 跨站点聚合搜索抽屉（状态提升至 VodScreen，进出详情页自动保留查询、结果与焦点位置）
         if (showSearchDrawer) {
             Drawer(
                 position = DrawerPosition.End,
@@ -1199,17 +1309,23 @@ fun VodScreen(
                 header = { Text("聚合搜索") },
             ) {
                 VodSearchDrawerContent(
-                    sites = allSites,
-                    initialKeyword = searchInitialKeyword,
-                    excludeSiteKey = searchExcludeSiteKey,
-                    triggerNonce = searchTriggerNonce,
-                    onItemSelected = { site, item ->
+                    keyword = searchQuery,
+                    onKeywordChange = { searchQuery = it },
+                    searching = searchSearching,
+                    tip = searchTip,
+                    results = searchResults,
+                    listState = searchResultListState,
+                    initialFocusIdx = lastSelectedSearchIdx,
+                    onSearch = { runSearch(searchQuery, excludeKey = null) },
+                    onItemSelected = { idx, site, item ->
+                        lastSelectedSearchIdx = idx
                         showSearchDrawer = false
                         openDetail(
                             site = site,
                             vodId = item.id,
                             fallbackName = item.name,
                             allowSearchFallback = false,
+                            fromDrawer = "search",
                         )
                     },
                 )
@@ -1225,10 +1341,13 @@ fun VodScreen(
             ) {
                 VodFavoriteDrawerContent(
                     favoriteList = favoriteList,
-                    onOpen = { fav ->
+                    listState = favoriteListState,
+                    initialFocusIdx = lastSelectedFavoriteIdx,
+                    onOpen = { idx, fav ->
+                        lastSelectedFavoriteIdx = idx
                         showFavoriteDrawer = false
                         openDetail(
-                            VodSite(
+                            site = VodSite(
                                 key = fav.siteKey,
                                 name = fav.siteName,
                                 api = fav.siteApi,
@@ -1236,7 +1355,10 @@ fun VodScreen(
                                 ext = fav.siteExt,
                                 jar = fav.siteJar,
                             ),
-                            fav.vodId,
+                            vodId = fav.vodId,
+                            fallbackName = fav.vodName,
+                            allowSearchFallback = false,
+                            fromDrawer = "favorite",
                         )
                     },
                     onRemove = { fav ->
@@ -1258,10 +1380,16 @@ fun VodScreen(
             ) {
                 VodHistoryDrawerContent(
                     historyList = historyList,
-                    onResume = { resumeFromHistory(it) },
+                    listState = historyListState,
+                    initialFocusIdx = lastSelectedHistoryIdx,
+                    onResume = { idx, item ->
+                        lastSelectedHistoryIdx = idx
+                        resumeFromHistory(item, fromDrawer = "history")
+                    },
                     onClear = {
                         Configs.vodHistoryList = emptyList()
                         historyList = emptyList()
+                        lastSelectedHistoryIdx = -1
                     },
                 )
             }
@@ -1316,25 +1444,25 @@ private fun VodSiteSelectorPill(
         shape = ClickableSurfaceDefaults.shape(pillShape),
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1.04f),
         colors = ClickableSurfaceDefaults.colors(
-            containerColor = Color(0xFF2563EB).copy(alpha = 0.42f),
-            contentColor = Color.White,
-            focusedContainerColor = Color.White,
+            containerColor = Color.Transparent,
+            contentColor = Color.White.copy(alpha = 0.9f),
+            focusedContainerColor = Color.White.copy(alpha = 0.94f),
             focusedContentColor = Color.Black,
         ),
         border = ClickableSurfaceDefaults.border(
-            border = Border(LiquidGlass.borderStroke(width = 1.dp, selected = true)),
-            focusedBorder = Border(LiquidGlass.borderStroke(width = 1.5.dp, focused = true)),
+            border = Border.None,
+            focusedBorder = Border.None,
         ),
     ) {
         Row(
-            modifier = Modifier.padding(start = 12.dp, end = 8.dp, top = 5.dp, bottom = 5.dp),
+            modifier = Modifier.padding(start = 10.dp, end = 6.dp, top = 5.dp, bottom = 5.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Text(
                 text = siteName,
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.SemiBold,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Medium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f, fill = false),
@@ -1343,7 +1471,7 @@ private fun VodSiteSelectorPill(
                 Icon(
                     imageVector = Icons.Default.KeyboardArrowDown,
                     contentDescription = "切换站点",
-                    modifier = Modifier.size(16.dp),
+                    modifier = Modifier.size(18.dp),
                 )
             }
         }
@@ -1524,52 +1652,27 @@ private fun VodFilterDrawerContent(
 
 @Composable
 private fun VodSearchDrawerContent(
-    sites: List<VodSite>,
-    initialKeyword: String = "",
-    excludeSiteKey: String? = null,
-    triggerNonce: Int = 0,
-    onItemSelected: (VodSite, VodItem) -> Unit,
+    keyword: String,
+    onKeywordChange: (String) -> Unit,
+    searching: Boolean,
+    tip: String?,
+    results: List<VodSearchResult>,
+    listState: LazyListState,
+    initialFocusIdx: Int = -1,
+    onSearch: () -> Unit,
+    onItemSelected: (Int, VodSite, VodItem) -> Unit,
 ) {
-    val coroutineScope = rememberCoroutineScope()
-    var keyword by remember { mutableStateOf(initialKeyword) }
-    var searching by remember { mutableStateOf(false) }
-    var tip by remember { mutableStateOf<String?>(null) }
-    var results by remember { mutableStateOf<List<VodSearchResult>>(emptyList()) }
-    var searchJob by remember { mutableStateOf<Job?>(null) }
+    val validFocusIdx = initialFocusIdx.takeIf { it in results.indices } ?: -1
 
-    fun doSearch(targetKeyword: String = keyword, excludeKey: String? = null) {
-        val q = targetKeyword.trim()
-        if (sites.isEmpty()) {
-            tip = "当前没有可用的点播源"
-            return
-        }
-        if (q.isEmpty()) {
-            tip = "请输入影片关键词"
-            return
-        }
-        searchJob?.cancel()
-        searching = true
-        tip = null
-        results = emptyList()
-        searchJob = coroutineScope.launch {
-            val found = VodRepository.searchAll(
-                sites = sites,
-                keyword = q,
-                excludeSiteKey = excludeKey,
-            )
-            results = found
-            if (found.isEmpty()) tip = "未找到「$q」相关影片"
-            searching = false
-        }
-    }
-
-    LaunchedEffect(initialKeyword, triggerNonce, sites.isNotEmpty()) {
-        if (initialKeyword.isNotBlank() && triggerNonce > 0) {
-            keyword = initialKeyword
-            if (sites.isNotEmpty()) {
-                doSearch(initialKeyword, excludeSiteKey)
-            } else {
-                tip = "点播源尚未加载完成，请稍候…"
+    LaunchedEffect(results, validFocusIdx) {
+        if (results.isNotEmpty() && listState.layoutInfo.totalItemsCount > 0) {
+            if (validFocusIdx in results.indices) {
+                val isVisible = listState.layoutInfo.visibleItemsInfo.any { it.index == validFocusIdx }
+                if (!isVisible) {
+                    listState.scrollToItem((validFocusIdx - 2).coerceAtLeast(0))
+                }
+            } else if (listState.firstVisibleItemIndex > 0) {
+                listState.scrollToItem(0)
             }
         }
     }
@@ -1608,7 +1711,7 @@ private fun VodSearchDrawerContent(
                 }
                 BasicTextField(
                     value = keyword,
-                    onValueChange = { keyword = it },
+                    onValueChange = onKeywordChange,
                     singleLine = true,
                     textStyle = TextStyle(color = Color.White, fontSize = 15.sp),
                     cursorBrush = SolidColor(Color.White),
@@ -1617,10 +1720,10 @@ private fun VodSearchDrawerContent(
             }
 
             GlassActionButton(
-                modifier = Modifier.focusOnLaunched(),
+                modifier = if (validFocusIdx < 0) Modifier.focusOnLaunched() else Modifier,
                 icon = Icons.Default.Search,
                 label = "搜索",
-                onClick = { doSearch(keyword, excludeKey = null) },
+                onClick = onSearch,
             )
         }
 
@@ -1633,20 +1736,23 @@ private fun VodSearchDrawerContent(
                 Text("正在跨站聚合搜索…", color = Color.White.copy(alpha = 0.8f))
             }
         } else if (tip != null) {
-            Text(tip.orEmpty(), color = Color.White.copy(alpha = 0.7f))
+            Text(tip, color = Color.White.copy(alpha = 0.7f))
         }
 
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        LazyColumn(
+            state = listState,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
             itemsIndexed(
                 results,
                 key = { idx, res -> "${idx}_${res.site.api}_${res.item.id}" },
-            ) { _, res ->
+            ) { idx, res ->
                 val item = res.item
                 Surface(
-                    onClick = { onItemSelected(res.site, item) },
+                    onClick = { onItemSelected(idx, res.site, item) },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .handleKeyEvents(onSelect = { onItemSelected(res.site, item) }),
+                        .then(if (idx == validFocusIdx) Modifier.focusOnLaunched() else Modifier),
                     shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(10.dp)),
                     colors = ClickableSurfaceDefaults.colors(
                         containerColor = Color.White.copy(alpha = 0.08f),
@@ -1682,9 +1788,13 @@ private fun VodSearchDrawerContent(
 @Composable
 private fun VodFavoriteDrawerContent(
     favoriteList: List<VodFavoriteItem>,
-    onOpen: (VodFavoriteItem) -> Unit,
+    listState: LazyListState,
+    initialFocusIdx: Int = -1,
+    onOpen: (Int, VodFavoriteItem) -> Unit,
     onRemove: (VodFavoriteItem) -> Unit,
 ) {
+    val focusIdx = initialFocusIdx.takeIf { it in favoriteList.indices } ?: 0
+
     Column(
         modifier = Modifier
             .width(420.dp)
@@ -1696,18 +1806,20 @@ private fun VodFavoriteDrawerContent(
             return@Column
         }
 
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        LazyColumn(
+            state = listState,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
             itemsIndexed(
                 favoriteList,
                 key = { idx, f -> "${idx}_${f.siteApi}_${f.vodId}" },
             ) { idx, fav ->
                 Surface(
-                    onClick = { onOpen(fav) },
+                    onClick = { onOpen(idx, fav) },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .then(if (idx == 0) Modifier.focusOnLaunched() else Modifier)
+                        .then(if (idx == focusIdx) Modifier.focusOnLaunched() else Modifier)
                         .handleKeyEvents(
-                            onSelect = { onOpen(fav) },
                             onLongSelect = { onRemove(fav) },
                         ),
                     shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(10.dp)),
@@ -1740,9 +1852,13 @@ private fun VodFavoriteDrawerContent(
 @Composable
 private fun VodHistoryDrawerContent(
     historyList: List<VodHistoryItem>,
-    onResume: (VodHistoryItem) -> Unit,
+    listState: LazyListState,
+    initialFocusIdx: Int = -1,
+    onResume: (Int, VodHistoryItem) -> Unit,
     onClear: () -> Unit,
 ) {
+    val focusIdx = initialFocusIdx.takeIf { it in historyList.indices } ?: 0
+
     Column(
         modifier = Modifier
             .width(420.dp)
@@ -1761,18 +1877,20 @@ private fun VodHistoryDrawerContent(
             GlassPillTab(title = "清空历史", isSelected = false, onClick = onClear)
         }
 
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        LazyColumn(
+            state = listState,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
             itemsIndexed(historyList, key = { idx, h -> "${idx}_${h.siteApi}_${h.vodId}" }) { idx, h ->
                 val ratio = if (h.durationMs > 0L) {
                     (h.positionMs.toFloat() / h.durationMs.toFloat()).coerceIn(0f, 1f)
                 } else 0f
 
                 Surface(
-                    onClick = { onResume(h) },
+                    onClick = { onResume(idx, h) },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .then(if (idx == 0) Modifier.focusOnLaunched() else Modifier)
-                        .handleKeyEvents(onSelect = { onResume(h) }),
+                        .then(if (idx == focusIdx) Modifier.focusOnLaunched() else Modifier),
                     shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(10.dp)),
                     colors = ClickableSurfaceDefaults.colors(
                         containerColor = Color.White.copy(alpha = 0.08f),
@@ -1950,8 +2068,42 @@ private fun GlassActionButton(
     icon: ImageVector,
     label: String,
     modifier: Modifier = Modifier,
+    borderless: Boolean = false,
     onClick: () -> Unit,
 ) {
+    if (borderless) {
+        val pillShape = remember { RoundedCornerShape(50) }
+        var isFocused by remember { mutableStateOf(false) }
+        Surface(
+            onClick = onClick,
+            modifier = modifier
+                .zIndex(if (isFocused) 1f else 0f)
+                .onFocusChanged { isFocused = it.isFocused },
+            shape = ClickableSurfaceDefaults.shape(pillShape),
+            scale = ClickableSurfaceDefaults.scale(focusedScale = 1.04f),
+            colors = ClickableSurfaceDefaults.colors(
+                containerColor = Color.Transparent,
+                contentColor = Color.White.copy(alpha = 0.88f),
+                focusedContainerColor = Color.White.copy(alpha = 0.94f),
+                focusedContentColor = Color.Black,
+            ),
+            border = ClickableSurfaceDefaults.border(
+                border = Border.None,
+                focusedBorder = Border.None,
+            ),
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Icon(icon, contentDescription = null, modifier = Modifier.size(15.dp))
+                Text(label, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+            }
+        }
+        return
+    }
+
     Button(
         modifier = modifier,
         onClick = onClick,
