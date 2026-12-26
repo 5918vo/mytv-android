@@ -209,16 +209,23 @@ object Configs {
         get() = SP.getString(KEY.VOD_SOURCE_URL.name, Constants.DEFAULT_VOD_SOURCE_URL)
         set(value) = SP.putString(KEY.VOD_SOURCE_URL.name, value)
 
-    /** 历史点播订阅地址列表（自动合并内置多仓与默认源） */
+    /** 历史点播订阅地址列表（自动合并内置单仓并清理已失效旧多仓） */
     var vodSourceList: List<String>
         get() {
+            val deprecatedMultiRepos = setOf(
+                "http://m.nxog.top/nxog/ou1.php?url=http://tv.nxog.top&b=欧歌",
+                "http://影视仓.com/duo",
+                "https://哪吒.live/duo",
+                "http://xhztv.top/tvbox.txt",
+                "https://gitee.com/wxej/wxrj/raw/master/wx.json",
+            )
             val defaults = Constants.DEFAULT_VOD_REPOS.map { it.url }
             val saved = runCatching {
                 val raw = SP.getString(KEY.VOD_SOURCE_LIST.name, "")
                 if (raw.isBlank()) emptyList()
                 else Json.decodeFromString<List<String>>(raw)
             }.getOrDefault(emptyList())
-            return (saved + defaults).distinct()
+            return (saved + defaults).filterNot { it in deprecatedMultiRepos }.distinct()
         }
         set(value) = SP.putString(KEY.VOD_SOURCE_LIST.name, Json.encodeToString(value.distinct()))
 

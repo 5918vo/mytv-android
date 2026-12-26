@@ -55,15 +55,18 @@ object Constants {
     const val DEFAULT_VOD_SOURCE_URL = "http://www.饭太硬.cc/tv"
 
     /**
-     * 内置默认点播与多仓订阅源列表
+     * 内置默认点播订阅源列表（单仓优先）
      */
     val DEFAULT_VOD_REPOS = listOf(
-        VodRepoEntry(name = "饭太硬（单仓）", url = "http://www.饭太硬.cc/tv"),
-        VodRepoEntry(name = "欧歌多仓", url = "http://m.nxog.top/nxog/ou1.php?url=http://tv.nxog.top&b=欧歌"),
-        VodRepoEntry(name = "影视仓多仓", url = "http://影视仓.com/duo"),
-        VodRepoEntry(name = "哪吒多仓", url = "https://哪吒.live/duo"),
-        VodRepoEntry(name = "小盒子多仓", url = "http://xhztv.top/tvbox.txt"),
-        VodRepoEntry(name = "无邪多仓", url = "https://gitee.com/wxej/wxrj/raw/master/wx.json"),
+        VodRepoEntry(name = "饭太硬", url = "http://www.饭太硬.cc/tv"),
+        VodRepoEntry(name = "饭太硬（备用）", url = "http://www.饭太硬.net/tv"),
+        VodRepoEntry(name = "肥猫", url = "http://肥猫.net/"),
+        VodRepoEntry(name = "王二小", url = "http://tvbox.王二小放牛娃.top"),
+        VodRepoEntry(name = "OK 影视", url = "http://ok213.top/tv"),
+        VodRepoEntry(name = "小米", url = "https://www.mpanso.com/小米/DEMO.json"),
+        VodRepoEntry(name = "摸鱼儿", url = "http://我不是.摸鱼儿.com"),
+        VodRepoEntry(name = "巧儿 / 巧技", url = "http://pandown.pro/tvbox/tvbox.json"),
+        VodRepoEntry(name = "菜妮丝", url = "https://tv.xn--yhqu5zs87a.top"),
     )
 
     /**
