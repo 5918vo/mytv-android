@@ -1007,7 +1007,7 @@ fun VodScreen(
                             columns = GridCells.Fixed(5),
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
                             horizontalArrangement = Arrangement.spacedBy(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(18.dp),
                         ) {
                             itemsIndexed(items, key = { idx, item -> "${idx}_${item.id}" }) { idx, item ->
                                 VodPosterCard(
@@ -2051,12 +2051,15 @@ private fun VodPosterCard(
     onClick: () -> Unit,
 ) {
     var isFocused by remember { mutableStateOf(false) }
+    val cardShape = remember { RoundedCornerShape(12.dp) }
+    val posterTopShape = remember { RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp) }
 
     Card(
         onClick = onClick,
         modifier = modifier
             .zIndex(if (isFocused) 1f else 0f)
             .onFocusChanged { isFocused = it.isFocused },
+        shape = CardDefaults.shape(shape = cardShape),
         colors = CardDefaults.colors(
             containerColor = Color.White.copy(alpha = 0.08f),
             contentColor = Color.White,
@@ -2067,13 +2070,14 @@ private fun VodPosterCard(
             border = Border(BorderStroke(1.dp, Color.White.copy(alpha = 0.12f))),
             focusedBorder = Border(LiquidGlass.borderStroke(width = 1.5.dp, focused = true)),
         ),
-        scale = CardDefaults.scale(focusedScale = 1.03f),
+        scale = CardDefaults.scale(focusedScale = 1.05f),
     ) {
         Column {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .aspectRatio(0.72f)
+                    .clip(posterTopShape)
                     .background(Color.Black.copy(alpha = 0.4f)),
             ) {
                 if (item.pic.isNotBlank()) {
@@ -2088,24 +2092,28 @@ private fun VodPosterCard(
                 if (item.remarks.isNotBlank()) {
                     Text(
                         text = item.remarks,
-                        style = MaterialTheme.typography.labelSmall,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
                         color = Color.White,
                         maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                         modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .padding(6.dp)
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(Color.Black.copy(alpha = 0.65f))
-                            .padding(horizontal = 5.dp, vertical = 2.dp),
+                            .align(Alignment.TopEnd)
+                            .padding(8.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(Color.Black.copy(alpha = 0.72f))
+                            .padding(horizontal = 7.dp, vertical = 3.dp),
                     )
                 }
             }
             Text(
                 text = item.name,
-                style = MaterialTheme.typography.bodySmall,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Medium,
+                lineHeight = 20.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
             )
         }
     }
