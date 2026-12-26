@@ -1,6 +1,7 @@
 package top.yogiczy.mytv.core.data.repositories.vod
 
 import android.content.Context
+import android.os.Build
 import dalvik.system.DexClassLoader
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
@@ -16,6 +17,7 @@ import java.lang.reflect.Method
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import java.util.zip.ZipFile
 
 /**
  * TVBox / CatVod `type=3` JAR 爬虫动态加载器。
@@ -141,8 +143,9 @@ object SpiderLoader {
         val className = "$SPIDER_PKG$simpleName"
         val spiderClass = try {
             loader.loadClass(className)
-        } catch (ex: ClassNotFoundException) {
-            throw IOException("JAR 中未找到爬虫类: $className")
+        } catch (ex: Throwable) {
+            val detail = ex.message ?: ex.javaClass.simpleName
+            throw IOException("JAR 中加载爬虫类失败: $className ($detail)")
         }
 
         val instance = spiderClass.getDeclaredConstructor().newInstance()
@@ -182,11 +185,12 @@ object SpiderLoader {
 
             val optDir = File(context.codeCacheDir, "tvbox_dex/${jarUrl.hashCode().toUInt().toString(16)}")
                 .apply { mkdirs() }
+            val libDir = extractNativeLibs(jarFile, File(optDir, "lib"))
 
             val loader = DexClassLoader(
                 jarFile.absolutePath,
                 optDir.absolutePath,
-                null,
+                libDir?.absolutePath,
                 context.classLoader,
             )
 
@@ -255,6 +259,36 @@ object SpiderLoader {
         } else {
             spec.trim() to null
         }
+    }
+
+    private fun extractNativeLibs(jarFile: File, targetDir: File): File? {
+        return runCatching {
+            val abis = Build.SUPPORTED_ABIS.orEmpty()
+            var extracted = false
+            ZipFile(jarFile).use { zip ->
+                val entries = zip.entries()
+                while (entries.hasMoreElements()) {
+                    val entry = entries.nextElement()
+                    val name = entry.name
+                    if (entry.isDirectory || !name.startsWith("lib/") || !name.endsWith(".so")) continue
+                    val parts = name.split("/")
+                    if (parts.size < 3) continue
+                    val abi = parts[1]
+                    if (abis.isNotEmpty() && abi !in abis) continue
+                    val outDir = File(targetDir, abi).apply { mkdirs() }
+                    val outFile = File(outDir, parts.last())
+                    zip.getInputStream(entry).use { input ->
+                        outFile.outputStream().use { output -> input.copyTo(output) }
+                    }
+                    extracted = true
+                }
+            }
+            if (extracted) {
+                // 优先返回匹配最高优先级 ABI 的子目录
+                val bestAbi = abis.firstOrNull { File(targetDir, it).isDirectory }
+                if (bestAbi != null) File(targetDir, bestAbi) else targetDir
+            } else null
+        }.getOrNull()
     }
 
     private fun findZipHeaderOffset(bytes: ByteArray): Int {
