@@ -477,10 +477,10 @@ fun VodScreen(
                 )
             )
             .padding(
-                start = childPadding.start,
-                end = childPadding.end,
-                top = childPadding.top,
-                bottom = 16.dp,
+                start = 24.dp,
+                end = 24.dp,
+                top = 16.dp,
+                bottom = 12.dp,
             ),
     ) {
         Column(
@@ -689,7 +689,12 @@ fun VodScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            CircularProgressIndicator()
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(24.dp),
+                                color = Color.White,
+                                trackColor = Color.White.copy(alpha = 0.2f),
+                                strokeWidth = 3.dp,
+                            )
                             Text("正在加载点播内容…", color = Color.White.copy(alpha = 0.85f))
                         }
                     }
@@ -779,13 +784,30 @@ fun VodScreen(
         }
 
         if (detailLoading) {
-            Box(
+            Row(
                 modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.45f)),
-                contentAlignment = Alignment.Center,
+                    .align(Alignment.Center)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Color(0xFF0E1624).copy(alpha = 0.88f))
+                    .border(
+                        border = LiquidGlass.borderStroke(width = 1.dp),
+                        shape = RoundedCornerShape(14.dp),
+                    )
+                    .padding(horizontal = 22.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                CircularProgressIndicator()
+                CircularProgressIndicator(
+                    modifier = Modifier.size(22.dp),
+                    color = Color.White,
+                    trackColor = Color.White.copy(alpha = 0.22f),
+                    strokeWidth = 3.dp,
+                )
+                Text(
+                    text = "正在加载影片详情…",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Color.White,
+                )
             }
         }
 
@@ -1498,10 +1520,10 @@ private fun VodDetailPage(
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
                 .padding(
-                    start = childPadding.start,
-                    end = childPadding.end,
-                    top = childPadding.top,
-                    bottom = 28.dp,
+                    start = 28.dp,
+                    end = 28.dp,
+                    top = 20.dp,
+                    bottom = 24.dp,
                 ),
             verticalArrangement = Arrangement.spacedBy(20.dp),
         ) {

@@ -441,7 +441,10 @@ object VodRepository {
         if (apiKeywords.any { apiLower.startsWith(it) }) return true
 
         val text = "$key $name"
-        val nameKeywords = listOf("配置", "云盘", "推送", "切源", "点我", "提示", "说明", "公告", "片单")
+        val nameKeywords = listOf(
+            "配置", "云盘", "推送", "切源", "点我", "提示", "说明", "公告", "片单",
+            "免费分享", "更新日期", "公众号", "防失联",
+        )
         return nameKeywords.any { text.contains(it) }
     }
 
