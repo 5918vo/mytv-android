@@ -5,6 +5,7 @@ import android.view.SurfaceView
 import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
@@ -179,7 +180,7 @@ private fun rememberVodImageModel(context: Context, rawUrl: String): ImageReques
         val cleanUrl = if (parsedUrl.startsWith("//")) "https:$parsedUrl" else parsedUrl
         val builder = ImageRequest.Builder(context)
             .data(cleanUrl)
-            .crossfade(true)
+            .crossfade(220)
         parsedHeaders.forEach { (k, v) ->
             builder.addHeader(k, v)
         }
@@ -222,8 +223,13 @@ fun VodScreen(
 
     var detailLoading by remember { mutableStateOf(false) }
     var activeDetail by remember { mutableStateOf<Pair<VodSite, VodDetail>?>(null) }
+    var lastRenderedDetail by remember { mutableStateOf<Pair<VodSite, VodDetail>?>(null) }
     var activeLineIdx by remember { mutableIntStateOf(0) }
     var activePlayback by remember { mutableStateOf<ActiveVodPlayback?>(null) }
+
+    if (activeDetail != null) {
+        lastRenderedDetail = activeDetail
+    }
 
     var showSiteMenuDrawer by remember { mutableStateOf(false) }
     var showFilterDrawer by remember { mutableStateOf(false) }
@@ -750,73 +756,32 @@ fun VodScreen(
         return
     }
 
-    // 全屏影片详情页（替代右侧窄抽屉，彻底避免叠层与焦点穿透）
-    val detailState = activeDetail
-    if (detailState != null) {
-        val (site, detail) = detailState
-        val saved = historyList.firstOrNull {
-            it.siteApi == site.api && it.vodId == detail.id
+    val anyDrawerOpen = showSiteMenuDrawer || showFilterDrawer || showSearchDrawer || showHistoryDrawer || showFavoriteDrawer || showSourceDrawer
+    val isDetailVisible = activeDetail != null
+    var wasDetailVisible by remember { mutableStateOf(false) }
+    var lastDrawerType by remember { mutableStateOf<String?>(null) }
+
+    fun closeDetailPage() {
+        activeDetail = null
+        val target = returnDrawerAfterDetail
+        returnDrawerAfterDetail = null
+        if (target != null) {
+            restoreDrawer(target)
         }
-        val isFavorited = favoriteList.any {
-            it.siteApi == site.api && it.vodId == detail.id
-        }
-        VodDetailPage(
-            modifier = modifier,
-            siteName = site.name,
-            detail = detail,
-            savedHistory = saved,
-            isFavorited = isFavorited,
-            onBack = {
-                activeDetail = null
-                val target = returnDrawerAfterDetail
-                returnDrawerAfterDetail = null
-                if (target != null) {
-                    restoreDrawer(target)
-                }
-            },
-            onToggleFavorite = {
-                Configs.toggleVodFavorite(
-                    VodFavoriteItem(
-                        siteKey = site.key,
-                        siteName = site.name,
-                        siteApi = site.api,
-                        siteType = site.type,
-                        siteExt = site.ext,
-                        siteJar = site.jar,
-                        vodId = detail.id,
-                        vodName = detail.name,
-                        vodPic = detail.pic,
-                        remarks = detail.remarks,
-                        typeName = detail.typeName,
-                    )
-                )
-                favoriteList = Configs.vodFavoriteList
-            },
-            onSearchOtherSources = {
-                activeDetail = null
-                openSearch(
-                    keyword = detail.name,
-                    excludeSiteKey = site.key,
-                    autoSearch = true,
-                )
-            },
-            selectedLineIdx = activeLineIdx,
-            onLineSelected = { activeLineIdx = it },
-            onEpisodeSelected = { playLine, epIdx, resumeMs ->
-                activePlayback = ActiveVodPlayback(
-                    site = site,
-                    detail = detail,
-                    line = playLine,
-                    initialEpisodeIdx = epIdx,
-                    initialPositionMs = resumeMs,
-                )
-            },
-        )
-        return
     }
 
-    val anyDrawerOpen = showSiteMenuDrawer || showFilterDrawer || showSearchDrawer || showHistoryDrawer || showFavoriteDrawer || showSourceDrawer
-    var lastDrawerType by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(isDetailVisible) {
+        if (wasDetailVisible && !isDetailVisible && !anyDrawerOpen) {
+            delay(30)
+            if (items.isNotEmpty() && !isLoading) {
+                focusPosterGrid()
+            } else {
+                focusTopBar()
+            }
+        }
+        wasDetailVisible = isDetailVisible
+    }
+
     LaunchedEffect(
         showSiteMenuDrawer,
         showFilterDrawer,
@@ -836,7 +801,7 @@ fun VodScreen(
         }
         if (currentDrawer != null) {
             lastDrawerType = currentDrawer
-        } else if (lastDrawerType != null && !detailLoading) {
+        } else if (lastDrawerType != null && !detailLoading && !isDetailVisible) {
             val origin = drawerOpenedFrom ?: lastDrawerType
             lastDrawerType = null
             drawerOpenedFrom = null
@@ -853,7 +818,7 @@ fun VodScreen(
         }
     }
 
-    BackHandler {
+    BackHandler(enabled = !isDetailVisible) {
         when {
             showSiteMenuDrawer -> showSiteMenuDrawer = false
             showFilterDrawer -> showFilterDrawer = false
@@ -861,7 +826,6 @@ fun VodScreen(
             showHistoryDrawer -> showHistoryDrawer = false
             showFavoriteDrawer -> showFavoriteDrawer = false
             showSourceDrawer -> showSourceDrawer = false
-            activeDetail != null -> activeDetail = null
             else -> onSwitchToLive()
         }
     }
@@ -871,13 +835,13 @@ fun VodScreen(
             .fillMaxSize()
             .captureBackKey {
                 when {
+                    isDetailVisible -> closeDetailPage()
                     showSiteMenuDrawer -> showSiteMenuDrawer = false
                     showFilterDrawer -> showFilterDrawer = false
                     showSearchDrawer -> showSearchDrawer = false
                     showHistoryDrawer -> showHistoryDrawer = false
                     showFavoriteDrawer -> showFavoriteDrawer = false
                     showSourceDrawer -> showSourceDrawer = false
-                    activeDetail != null -> activeDetail = null
                     else -> onSwitchToLive()
                 }
             }
@@ -886,18 +850,18 @@ fun VodScreen(
                     0.0f to Color(0xFF0E1624),
                     1.0f to Color(0xFF070B12),
                 )
-            )
-            .padding(
-                start = 24.dp,
-                end = 24.dp,
-                top = 16.dp,
-                bottom = 12.dp,
             ),
     ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .then(if (anyDrawerOpen) Modifier.focusProperties { canFocus = false } else Modifier),
+                .padding(
+                    start = 24.dp,
+                    end = 24.dp,
+                    top = 16.dp,
+                    bottom = 12.dp,
+                )
+                .then(if (anyDrawerOpen || isDetailVisible) Modifier.focusProperties { canFocus = false } else Modifier),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             // 顶部导航栏
@@ -1469,6 +1433,74 @@ fun VodScreen(
                     onSelectSource = { selected ->
                         showSourceDrawer = false
                         reloadAll(selected, keepSubRepos = false)
+                    },
+                )
+            }
+        }
+
+        // 全屏影片详情页（带轻快淡入/淡出过渡，退出时禁止焦点拦截并无损恢复抽屉/网格焦点）
+        AnimatedVisibility(
+            visible = isDetailVisible,
+            enter = fadeIn(tween(180)),
+            exit = fadeOut(tween(140)),
+            modifier = Modifier
+                .fillMaxSize()
+                .zIndex(15f)
+                .then(if (!isDetailVisible) Modifier.focusProperties { canFocus = false } else Modifier),
+        ) {
+            val detailState = activeDetail ?: lastRenderedDetail
+            if (detailState != null) {
+                val (site, detail) = detailState
+                val saved = historyList.firstOrNull {
+                    it.siteApi == site.api && it.vodId == detail.id
+                }
+                val isFavorited = favoriteList.any {
+                    it.siteApi == site.api && it.vodId == detail.id
+                }
+                VodDetailPage(
+                    modifier = Modifier.fillMaxSize(),
+                    siteName = site.name,
+                    detail = detail,
+                    savedHistory = saved,
+                    isFavorited = isFavorited,
+                    backEnabled = isDetailVisible,
+                    onBack = { closeDetailPage() },
+                    onToggleFavorite = {
+                        Configs.toggleVodFavorite(
+                            VodFavoriteItem(
+                                siteKey = site.key,
+                                siteName = site.name,
+                                siteApi = site.api,
+                                siteType = site.type,
+                                siteExt = site.ext,
+                                siteJar = site.jar,
+                                vodId = detail.id,
+                                vodName = detail.name,
+                                vodPic = detail.pic,
+                                remarks = detail.remarks,
+                                typeName = detail.typeName,
+                            )
+                        )
+                        favoriteList = Configs.vodFavoriteList
+                    },
+                    onSearchOtherSources = {
+                        activeDetail = null
+                        openSearch(
+                            keyword = detail.name,
+                            excludeSiteKey = site.key,
+                            autoSearch = true,
+                        )
+                    },
+                    selectedLineIdx = activeLineIdx,
+                    onLineSelected = { activeLineIdx = it },
+                    onEpisodeSelected = { playLine, epIdx, resumeMs ->
+                        activePlayback = ActiveVodPlayback(
+                            site = site,
+                            detail = detail,
+                            line = playLine,
+                            initialEpisodeIdx = epIdx,
+                            initialPositionMs = resumeMs,
+                        )
                     },
                 )
             }
@@ -2321,7 +2353,7 @@ private fun VodPosterCard(
                     .fillMaxWidth()
                     .aspectRatio(0.72f)
                     .clip(posterTopShape)
-                    .background(Color.Black.copy(alpha = 0.4f)),
+                    .background(Color(0xFF162033)),
             ) {
                 if (item.pic.isNotBlank()) {
                     val imageModel = rememberVodImageModel(LocalContext.current, item.pic)
@@ -2370,6 +2402,7 @@ private fun VodDetailPage(
     detail: VodDetail,
     savedHistory: VodHistoryItem?,
     isFavorited: Boolean,
+    backEnabled: Boolean = true,
     onBack: () -> Unit,
     onToggleFavorite: () -> Unit,
     onSearchOtherSources: () -> Unit,
@@ -2391,12 +2424,12 @@ private fun VodDetailPage(
     val canResume = savedHistory != null && savedHistory.positionMs > 0L &&
         matchedHistoryLine != null && savedHistory.episodeIdx in matchedHistoryLine.episodes.indices
 
-    BackHandler { onBack() }
+    BackHandler(enabled = backEnabled) { onBack() }
 
     Box(
         modifier = modifier
             .fillMaxSize()
-            .captureBackKey { onBack() }
+            .then(if (backEnabled) Modifier.captureBackKey { onBack() } else Modifier)
             .background(Color(0xFF070B12)),
     ) {
         // 全屏暗化海报背景 + 液态暗角渐变
@@ -3307,39 +3340,51 @@ private fun VodPlayerOverlay(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null, tint = Color.White)
-                Text(
-                    text = "${playback.detail.name} · ${episode?.name.orEmpty()}",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = Color.White,
-                )
-                if (lines.size > 1) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null, tint = Color.White)
                     Text(
-                        text = currentLine.name,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = Color.White.copy(alpha = 0.65f),
+                        text = "${playback.detail.name} · ${episode?.name.orEmpty()}",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
                     )
+                    if (lines.size > 1) {
+                        Text(
+                            text = currentLine.name,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Color.White.copy(alpha = 0.65f),
+                            maxLines = 1,
+                        )
+                    }
+                    val currentQualityLabel = availableQualities.getOrNull(activeQualityIdx)?.first
+                    if (availableQualities.size > 1 && !currentQualityLabel.isNullOrBlank()) {
+                        Text(
+                            text = currentQualityLabel,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Color(0xFF93C5FD),
+                            maxLines = 1,
+                        )
+                    }
+                    if (playbackSpeed != 1.0f) {
+                        Text(
+                            text = "${playbackSpeed}x",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Color(0xFF60A5FA),
+                            maxLines = 1,
+                        )
+                    }
                 }
-                val currentQualityLabel = availableQualities.getOrNull(activeQualityIdx)?.first
-                if (availableQualities.size > 1 && !currentQualityLabel.isNullOrBlank()) {
-                    Text(
-                        text = currentQualityLabel,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = Color(0xFF93C5FD),
-                    )
-                }
-                if (playbackSpeed != 1.0f) {
-                    Text(
-                        text = "${playbackSpeed}x",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = Color(0xFF60A5FA),
-                    )
-                }
-                Spacer(modifier = Modifier.weight(1f))
                 Text(
                     text = "▲ 设置/线路/选集 · OK 暂停 · ◀▶ ±15s · 返回 退出",
                     style = MaterialTheme.typography.labelSmall,
                     color = LocalContentColor.current.copy(alpha = 0.72f),
+                    maxLines = 1,
                 )
             }
         }
