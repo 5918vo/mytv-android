@@ -16,9 +16,15 @@
 # debugging stack traces.
 #-keepattributes SourceFile,LineNumberTable
 
-# Keep CatVod/TVBox Spider base classes for dynamic type=3 JAR DexClassLoader plugins
+# Keep CatVod/TVBox Spider base classes & host runtime libraries used by dynamic type=3 JARs
 -keep class com.github.catvod.** { *; }
 -dontwarn com.github.catvod.**
+-keep class okhttp3.** { *; }
+-dontwarn okhttp3.**
+-keep class okio.** { *; }
+-dontwarn okio.**
+-keep class org.json.** { *; }
+-dontwarn org.json.**
 
 # If you keep the line number information, uncomment this to
 # hide the original source file name.

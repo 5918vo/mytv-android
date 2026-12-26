@@ -148,7 +148,12 @@ object SpiderLoader {
             throw IOException("JAR 中加载爬虫类失败: $className ($detail)")
         }
 
-        val instance = spiderClass.getDeclaredConstructor().newInstance()
+        val instance = try {
+            spiderClass.getDeclaredConstructor().newInstance()
+        } catch (ex: Throwable) {
+            val cause = (ex as? java.lang.reflect.InvocationTargetException)?.targetException ?: ex
+            throw IOException("实例化爬虫失败: $className (${cause.message ?: cause.javaClass.simpleName})")
+        }
         invokeSpiderInit(instance, context, site.ext)
         spiderCache[cacheKey] = instance
         return instance
@@ -195,12 +200,27 @@ object SpiderLoader {
             )
 
             // 标准 TVBox 约定：加载后先调用 com.github.catvod.spider.Init.init(Context)
-            runCatching {
-                val initCls = loader.loadClass("${SPIDER_PKG}Init")
-                val initMethod = initCls.getMethod("init", Context::class.java)
-                initMethod.invoke(null, context)
-            }.onFailure { ex ->
-                log.w("调用 spider Init.init(Context) 失败（部分 JAR 可忽略）: ${ex.message}")
+            // 若 Init 类存在但初始化抛异常（如缺依赖），必须立即失败，避免后续 Guard native 层触发 JNI obj==null 崩溃
+            val initCls = try {
+                loader.loadClass("${SPIDER_PKG}Init")
+            } catch (_: ClassNotFoundException) {
+                null
+            }
+            if (initCls != null) {
+                val initMethod = try {
+                    initCls.getMethod("init", Context::class.java)
+                } catch (_: NoSuchMethodException) {
+                    null
+                }
+                if (initMethod != null) {
+                    try {
+                        initMethod.invoke(null, context)
+                    } catch (ex: Throwable) {
+                        val cause = (ex as? java.lang.reflect.InvocationTargetException)?.targetException ?: ex
+                        log.e("Spider Init.init(Context) 失败", cause)
+                        throw IOException("Spider Init 初始化失败: ${cause.message ?: cause.javaClass.simpleName}")
+                    }
+                }
             }
 
             classLoaders[jarUrl] = loader
