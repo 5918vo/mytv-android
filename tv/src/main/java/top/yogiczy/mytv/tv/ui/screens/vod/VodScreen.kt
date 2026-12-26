@@ -194,12 +194,10 @@ fun VodScreen(
             currentPage = pageRes.page
             pageCount = pageRes.pageCount
             if (items.isEmpty()) {
-                if (typeId.isNotBlank()) emptyCategoryIds = emptyCategoryIds + typeId
                 errorMessage = "该分类暂无影片"
             }
         }.onFailure { ex ->
             if (!append) {
-                if (typeId.isNotBlank()) emptyCategoryIds = emptyCategoryIds + typeId
                 errorMessage = "加载分类失败：${ex.message}"
             }
         }
@@ -223,12 +221,10 @@ fun VodScreen(
             // 同时拉一下首页 pageCount（兼容部分 CMS 首页未带总数）
             pageCount = if (home.items.size >= 18) 99 else 1
             if (items.isEmpty()) {
-                emptySiteKeys = emptySiteKeys + site.key
-                errorMessage = "「${site.name}」暂无影片，已自动隐藏"
+                errorMessage = "「${site.name}」暂无影片"
             }
         }.onFailure { ex ->
-            emptySiteKeys = emptySiteKeys + site.key
-            errorMessage = "「${site.name}」加载失败，已自动隐藏：${ex.message}"
+            errorMessage = "「${site.name}」加载失败：${ex.message}"
         }
         isLoading = false
     }
