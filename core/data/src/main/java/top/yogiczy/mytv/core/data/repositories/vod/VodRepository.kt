@@ -165,7 +165,15 @@ object VodRepository {
             fetchJsonObject(appendQuery(site.api, "ac=detail&pg=1"))
         }
         val categories = parseCategories(root)
-        val items = parseVodItems(root)
+        var items = parseVodItems(root)
+        if (site.type == 3 && items.isEmpty()) {
+            runCatching {
+                val hv = SpiderLoader.homeVideoContent(site)
+                if (hv.isNotBlank()) {
+                    items = parseVodItems(parseJsonObject(hv))
+                }
+            }
+        }
         VodHomeResult(categories = categories, items = items)
     }
 

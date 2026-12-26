@@ -56,6 +56,13 @@ object SpiderLoader {
             (method.invoke(spider, filter) as? String).orEmpty()
         }
 
+    suspend fun homeVideoContent(site: VodSite): String =
+        withContext(Dispatchers.IO) {
+            val spider = getOrCreateSpider(site)
+            val method = findMethod(spider.javaClass, "homeVideoContent") ?: return@withContext ""
+            (method.invoke(spider) as? String).orEmpty()
+        }
+
     suspend fun categoryContent(
         site: VodSite,
         tid: String,

@@ -104,6 +104,7 @@ import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -123,6 +124,8 @@ import top.yogiczy.mytv.core.data.utils.Constants
 import top.yogiczy.mytv.tv.ui.material.CircularProgressIndicator
 import top.yogiczy.mytv.tv.ui.material.Drawer
 import top.yogiczy.mytv.tv.ui.material.DrawerPosition
+import top.yogiczy.mytv.tv.ui.material.Snackbar
+import top.yogiczy.mytv.tv.ui.material.SnackbarType
 import top.yogiczy.mytv.tv.ui.rememberChildPadding
 import top.yogiczy.mytv.tv.ui.screens.videoplayer.player.Media3VideoPlayer
 import top.yogiczy.mytv.tv.ui.utils.Configs
@@ -216,11 +219,17 @@ fun VodScreen(
         pageCount = 1
         val res = VodRepository.fetchHome(site)
         res.onSuccess { home ->
-            categories = listOf(VodCategory(id = "", name = "推荐")) + home.categories
+            categories = home.categories
             items = home.items
-            // 同时拉一下首页 pageCount（兼容部分 CMS 首页未带总数）
-            pageCount = if (home.items.size >= 18) 99 else 1
-            if (items.isEmpty()) {
+            if (items.isNotEmpty()) {
+                // 同时拉一下首页 pageCount（兼容部分 CMS 首页未带总数）
+                pageCount = if (home.items.size >= 18) 99 else 1
+            } else if (categories.isNotEmpty()) {
+                val firstCat = categories.first()
+                selectedCategoryId = firstCat.id
+                loadCategoryItems(site, firstCat.id, page = 1, append = false)
+                return@onSuccess
+            } else {
                 errorMessage = "「${site.name}」暂无影片"
             }
         }.onFailure { ex ->
@@ -283,7 +292,9 @@ fun VodScreen(
                 activeLineIdx = 0
                 activeDetail = site to detail
             }.onFailure { ex ->
-                errorMessage = "获取详情失败：${ex.message}"
+                val msg = "获取详情失败：${ex.message}"
+                errorMessage = msg
+                Snackbar.show(msg, type = SnackbarType.ERROR)
             }
         }
     }
@@ -1413,8 +1424,19 @@ private fun VodPosterCard(
                     .background(Color.Black.copy(alpha = 0.4f)),
             ) {
                 if (item.pic.isNotBlank()) {
+                    val context = LocalContext.current
+                    val imageModel = remember(item.pic) {
+                        val builder = ImageRequest.Builder(context)
+                            .data(item.pic)
+                            .crossfade(true)
+                        if (item.pic.contains("doubanio.com", ignoreCase = true)) {
+                            builder.addHeader("Referer", "https://movie.douban.com/")
+                                .addHeader("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36")
+                        }
+                        builder.build()
+                    }
                     AsyncImage(
-                        model = item.pic,
+                        model = imageModel,
                         contentDescription = item.name,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize(),
