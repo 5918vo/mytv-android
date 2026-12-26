@@ -25,6 +25,10 @@
 -dontwarn okio.**
 -keep class org.json.** { *; }
 -dontwarn org.json.**
+-keep class com.google.gson.** { *; }
+-dontwarn com.google.gson.**
+-keep class org.jsoup.** { *; }
+-dontwarn org.jsoup.**
 
 # If you keep the line number information, uncomment this to
 # hide the original source file name.

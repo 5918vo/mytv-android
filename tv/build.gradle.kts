@@ -105,6 +105,8 @@ dependencies {
     implementation(libs.coil.compose)
 
     implementation(libs.okhttp)
+    implementation(libs.gson)
+    implementation(libs.jsoup)
     implementation(libs.androidasync)
 
     implementation(project(":core:data"))
