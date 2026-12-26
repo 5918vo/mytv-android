@@ -26,6 +26,8 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -305,6 +307,8 @@ fun VodScreen(
 
     val sites = vodConfig?.sites.orEmpty()
     val currentSite = sites.getOrNull(selectedSiteIdx)
+    val siteListState = rememberLazyListState()
+    val categoryListState = rememberLazyListState()
 
     // 正在播放点播视频时全屏接管
     val playback = activePlayback
@@ -433,7 +437,7 @@ fun VodScreen(
                     }
                 }
 
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     GlassActionButton(
                         icon = Icons.Default.Search,
                         label = "搜索",
@@ -469,7 +473,6 @@ fun VodScreen(
                         onClick = { reloadAll() },
                     )
                     GlassActionButton(
-                        modifier = Modifier.focusOnLaunched(),
                         icon = Icons.Default.LiveTv,
                         label = "直播",
                         onClick = onSwitchToLive,
@@ -480,11 +483,16 @@ fun VodScreen(
             // 多站点切换
             if (sites.size > 1) {
                 LazyRow(
+                    state = siteListState,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .focusGroup(),
                     contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     itemsIndexed(sites, key = { idx, s -> "${idx}_${s.key}" }) { idx, site ->
                         GlassPillTab(
+                            modifier = if (idx == 0) Modifier.focusOnLaunched() else Modifier,
                             title = site.name,
                             isSelected = idx == selectedSiteIdx,
                             onClick = {
@@ -502,6 +510,10 @@ fun VodScreen(
             // 横向分类胶囊 Tab
             if (categories.isNotEmpty() && currentSite != null) {
                 LazyRow(
+                    state = categoryListState,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .focusGroup(),
                     contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
@@ -1078,14 +1090,14 @@ private fun GlassActionButton(
     onClick: () -> Unit,
 ) {
     Button(
-        modifier = modifier.handleKeyEvents(onSelect = onClick),
+        modifier = modifier,
         onClick = onClick,
-        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 5.dp),
         shape = ButtonDefaults.shape(shape = RoundedCornerShape(50)),
         colors = ButtonDefaults.colors(
             containerColor = Color.White.copy(alpha = 0.14f),
             contentColor = Color.White,
-            focusedContainerColor = Color.White.copy(alpha = 0.94f),
+            focusedContainerColor = Color.White,
             focusedContentColor = Color.Black,
         ),
         border = ButtonDefaults.border(
@@ -1095,10 +1107,10 @@ private fun GlassActionButton(
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
         ) {
-            Icon(icon, contentDescription = null, modifier = Modifier.size(15.dp))
-            Text(label, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+            Icon(icon, contentDescription = null, modifier = Modifier.size(14.dp))
+            Text(label, style = MaterialTheme.typography.labelSmall, maxLines = 1)
         }
     }
 }
@@ -1107,17 +1119,23 @@ private fun GlassActionButton(
 private fun GlassPillTab(
     title: String,
     isSelected: Boolean,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
     val pillShape = remember { RoundedCornerShape(50) }
+    var isFocused by remember { mutableStateOf(false) }
+
     Surface(
         onClick = onClick,
-        modifier = Modifier.handleKeyEvents(onSelect = onClick),
+        modifier = modifier
+            .zIndex(if (isFocused) 1f else 0f)
+            .onFocusChanged { isFocused = it.isFocused },
         shape = ClickableSurfaceDefaults.shape(pillShape),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.04f),
         colors = ClickableSurfaceDefaults.colors(
             containerColor = if (isSelected) Color.White.copy(alpha = 0.24f) else Color.Black.copy(alpha = 0.35f),
             contentColor = Color.White.copy(alpha = if (isSelected) 1f else 0.8f),
-            focusedContainerColor = Color.White.copy(alpha = 0.94f),
+            focusedContainerColor = Color.White,
             focusedContentColor = Color.Black,
         ),
         border = ClickableSurfaceDefaults.border(
@@ -1145,8 +1163,7 @@ private fun VodPosterCard(
         onClick = onClick,
         modifier = Modifier
             .zIndex(if (isFocused) 1f else 0f)
-            .onFocusChanged { isFocused = it.isFocused }
-            .handleKeyEvents(onSelect = onClick),
+            .onFocusChanged { isFocused = it.isFocused },
         colors = CardDefaults.colors(
             containerColor = Color.White.copy(alpha = 0.08f),
             contentColor = Color.White,
