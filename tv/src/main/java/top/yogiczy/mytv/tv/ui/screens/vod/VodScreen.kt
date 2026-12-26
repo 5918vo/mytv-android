@@ -356,8 +356,15 @@ fun VodScreen(
         if (requesters.isEmpty()) return
         val safeIdx = targetIdx.coerceIn(0, requesters.lastIndex)
         coroutineScope.launch {
-            state.scrollToItem(safeIdx)
-            delay(25)
+            val layoutInfo = state.layoutInfo
+            val visibleItem = layoutInfo.visibleItemsInfo.firstOrNull { it.index == safeIdx }
+            val isFullyVisible = visibleItem != null &&
+                visibleItem.offset >= layoutInfo.viewportStartOffset &&
+                visibleItem.offset + visibleItem.size <= layoutInfo.viewportEndOffset
+            if (!isFullyVisible) {
+                state.animateScrollToItem(safeIdx)
+                delay(25)
+            }
             requesters.getOrNull(safeIdx)?.saveRequestFocus()
         }
     }
