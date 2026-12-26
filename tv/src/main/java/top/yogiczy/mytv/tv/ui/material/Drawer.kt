@@ -55,6 +55,7 @@ fun Drawer(
     Box(
         modifier = modifier
             .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.55f))
             .padding(24.dp)
             .pointerInput(Unit) { detectTapGestures { onDismissRequest?.invoke() } },
     ) {

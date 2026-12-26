@@ -37,6 +37,7 @@ import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SwapHoriz
@@ -55,6 +56,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -67,6 +70,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.zIndex
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
@@ -316,6 +320,58 @@ fun VodScreen(
         return
     }
 
+    // 全屏影片详情页（替代右侧窄抽屉，彻底避免叠层与焦点穿透）
+    val detailState = activeDetail
+    if (detailState != null) {
+        val (site, detail) = detailState
+        val saved = historyList.firstOrNull {
+            it.siteApi == site.api && it.vodId == detail.id
+        }
+        val isFavorited = favoriteList.any {
+            it.siteApi == site.api && it.vodId == detail.id
+        }
+        VodDetailPage(
+            modifier = modifier,
+            siteName = site.name,
+            detail = detail,
+            savedHistory = saved,
+            isFavorited = isFavorited,
+            onBack = { activeDetail = null },
+            onToggleFavorite = {
+                Configs.toggleVodFavorite(
+                    VodFavoriteItem(
+                        siteKey = site.key,
+                        siteName = site.name,
+                        siteApi = site.api,
+                        siteType = site.type,
+                        siteExt = site.ext,
+                        siteJar = site.jar,
+                        vodId = detail.id,
+                        vodName = detail.name,
+                        vodPic = detail.pic,
+                        remarks = detail.remarks,
+                        typeName = detail.typeName,
+                    )
+                )
+                favoriteList = Configs.vodFavoriteList
+            },
+            selectedLineIdx = activeLineIdx,
+            onLineSelected = { activeLineIdx = it },
+            onEpisodeSelected = { playLine, epIdx, resumeMs ->
+                activePlayback = ActiveVodPlayback(
+                    site = site,
+                    detail = detail,
+                    line = playLine,
+                    initialEpisodeIdx = epIdx,
+                    initialPositionMs = resumeMs,
+                )
+            },
+        )
+        return
+    }
+
+    val anyDrawerOpen = showSearchDrawer || showHistoryDrawer || showFavoriteDrawer || showSourceDrawer
+
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -343,7 +399,9 @@ fun VodScreen(
             ),
     ) {
         Column(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .focusProperties { canFocus = !anyDrawerOpen },
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             // 顶部导航栏
@@ -421,7 +479,10 @@ fun VodScreen(
 
             // 多站点切换
             if (sites.size > 1) {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     itemsIndexed(sites, key = { idx, s -> "${idx}_${s.key}" }) { idx, site ->
                         GlassPillTab(
                             title = site.name,
@@ -440,7 +501,10 @@ fun VodScreen(
 
             // 横向分类胶囊 Tab
             if (categories.isNotEmpty() && currentSite != null) {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     itemsIndexed(categories, key = { _, c -> c.id }) { _, cat ->
                         GlassPillTab(
                             title = cat.name,
@@ -497,9 +561,9 @@ fun VodScreen(
                     else -> {
                         LazyVerticalGrid(
                             columns = GridCells.Fixed(5),
-                            contentPadding = PaddingValues(vertical = 4.dp),
-                            horizontalArrangement = Arrangement.spacedBy(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(14.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(16.dp),
                         ) {
                             itemsIndexed(items, key = { idx, item -> "${idx}_${item.id}" }) { _, item ->
                                 VodPosterCard(
@@ -642,56 +706,6 @@ fun VodScreen(
                 )
             }
         }
-
-        // 详情与选集抽屉
-        activeDetail?.let { (site, detail) ->
-            val saved = historyList.firstOrNull {
-                it.siteApi == site.api && it.vodId == detail.id
-            }
-            val isFavorited = favoriteList.any {
-                it.siteApi == site.api && it.vodId == detail.id
-            }
-            Drawer(
-                position = DrawerPosition.End,
-                onDismissRequest = { activeDetail = null },
-                header = { Text(detail.name) },
-            ) {
-                VodDetailDrawerContent(
-                    detail = detail,
-                    savedHistory = saved,
-                    isFavorited = isFavorited,
-                    onToggleFavorite = {
-                        Configs.toggleVodFavorite(
-                            VodFavoriteItem(
-                                siteKey = site.key,
-                                siteName = site.name,
-                                siteApi = site.api,
-                                siteType = site.type,
-                                siteExt = site.ext,
-                                siteJar = site.jar,
-                                vodId = detail.id,
-                                vodName = detail.name,
-                                vodPic = detail.pic,
-                                remarks = detail.remarks,
-                                typeName = detail.typeName,
-                            )
-                        )
-                        favoriteList = Configs.vodFavoriteList
-                    },
-                    selectedLineIdx = activeLineIdx,
-                    onLineSelected = { activeLineIdx = it },
-                    onEpisodeSelected = { playLine, epIdx, resumeMs ->
-                        activePlayback = ActiveVodPlayback(
-                            site = site,
-                            detail = detail,
-                            line = playLine,
-                            initialEpisodeIdx = epIdx,
-                            initialPositionMs = resumeMs,
-                        )
-                    },
-                )
-            }
-        }
     }
 }
 
@@ -770,6 +784,7 @@ private fun VodSearchDrawerContent(
             }
 
             GlassActionButton(
+                modifier = Modifier.focusOnLaunched(),
                 icon = Icons.Default.Search,
                 label = "搜索",
                 onClick = { doSearch() },
@@ -852,11 +867,12 @@ private fun VodFavoriteDrawerContent(
             itemsIndexed(
                 favoriteList,
                 key = { idx, f -> "${idx}_${f.siteApi}_${f.vodId}" },
-            ) { _, fav ->
+            ) { idx, fav ->
                 Surface(
                     onClick = { onOpen(fav) },
                     modifier = Modifier
                         .fillMaxWidth()
+                        .then(if (idx == 0) Modifier.focusOnLaunched() else Modifier)
                         .handleKeyEvents(
                             onSelect = { onOpen(fav) },
                             onLongSelect = { onRemove(fav) },
@@ -913,7 +929,7 @@ private fun VodHistoryDrawerContent(
         }
 
         LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            itemsIndexed(historyList, key = { idx, h -> "${idx}_${h.siteApi}_${h.vodId}" }) { _, h ->
+            itemsIndexed(historyList, key = { idx, h -> "${idx}_${h.siteApi}_${h.vodId}" }) { idx, h ->
                 val ratio = if (h.durationMs > 0L) {
                     (h.positionMs.toFloat() / h.durationMs.toFloat()).coerceIn(0f, 1f)
                 } else 0f
@@ -922,6 +938,7 @@ private fun VodHistoryDrawerContent(
                     onClick = { onResume(h) },
                     modifier = Modifier
                         .fillMaxWidth()
+                        .then(if (idx == 0) Modifier.focusOnLaunched() else Modifier)
                         .handleKeyEvents(onSelect = { onResume(h) }),
                     shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(10.dp)),
                     colors = ClickableSurfaceDefaults.colors(
@@ -995,11 +1012,12 @@ private fun VodSourceDrawerContent(
 
         LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (repoEntries.isNotEmpty()) {
-                itemsIndexed(repoEntries, key = { idx, r -> "repo_${idx}_${r.url}" }) { _, entry ->
+                itemsIndexed(repoEntries, key = { idx, r -> "repo_${idx}_${r.url}" }) { idx, entry ->
                     Surface(
                         onClick = { onSelect(entry.url) },
                         modifier = Modifier
                             .fillMaxWidth()
+                            .then(if (idx == 0) Modifier.focusOnLaunched() else Modifier)
                             .handleKeyEvents(onSelect = { onSelect(entry.url) }),
                         shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(10.dp)),
                         colors = ClickableSurfaceDefaults.colors(
@@ -1022,12 +1040,13 @@ private fun VodSourceDrawerContent(
                     }
                 }
             } else {
-                itemsIndexed(sourceList, key = { idx, u -> "${idx}_$u" }) { _, url ->
+                itemsIndexed(sourceList, key = { idx, u -> "${idx}_$u" }) { idx, url ->
                     val isSelected = url == currentUrl
                     Surface(
                         onClick = { onSelect(url) },
                         modifier = Modifier
                             .fillMaxWidth()
+                            .then(if (idx == 0) Modifier.focusOnLaunched() else Modifier)
                             .handleKeyEvents(onSelect = { onSelect(url) }),
                         shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(10.dp)),
                         colors = ClickableSurfaceDefaults.colors(
@@ -1120,9 +1139,14 @@ private fun VodPosterCard(
     item: VodItem,
     onClick: () -> Unit,
 ) {
+    var isFocused by remember { mutableStateOf(false) }
+
     Card(
         onClick = onClick,
-        modifier = Modifier.handleKeyEvents(onSelect = onClick),
+        modifier = Modifier
+            .zIndex(if (isFocused) 1f else 0f)
+            .onFocusChanged { isFocused = it.isFocused }
+            .handleKeyEvents(onSelect = onClick),
         colors = CardDefaults.colors(
             containerColor = Color.White.copy(alpha = 0.08f),
             contentColor = Color.White,
@@ -1133,7 +1157,7 @@ private fun VodPosterCard(
             border = Border(BorderStroke(1.dp, Color.White.copy(alpha = 0.12f))),
             focusedBorder = Border(LiquidGlass.borderStroke(width = 1.5.dp, focused = true)),
         ),
-        scale = CardDefaults.scale(focusedScale = 1.05f),
+        scale = CardDefaults.scale(focusedScale = 1.03f),
     ) {
         Column {
             Box(
@@ -1177,135 +1201,391 @@ private fun VodPosterCard(
 }
 
 @Composable
-private fun VodDetailDrawerContent(
+private fun VodDetailPage(
+    modifier: Modifier = Modifier,
+    siteName: String,
     detail: VodDetail,
     savedHistory: VodHistoryItem?,
     isFavorited: Boolean,
+    onBack: () -> Unit,
     onToggleFavorite: () -> Unit,
     selectedLineIdx: Int,
     onLineSelected: (Int) -> Unit,
     onEpisodeSelected: (VodPlayLine, Int, Long) -> Unit,
 ) {
+    val childPadding = rememberChildPadding()
     val lines = detail.playLines
     val safeLineIdx = selectedLineIdx.coerceIn(0, (lines.size - 1).coerceAtLeast(0))
     val currentLine = lines.getOrNull(safeLineIdx)
+    val chunkSize = 20
+    var selectedChunkIdx by remember(safeLineIdx) { mutableIntStateOf(0) }
 
-    Column(
-        modifier = Modifier
-            .width(420.dp)
-            .fillMaxHeight()
-            .verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+    val matchedHistoryLine = savedHistory?.let { h ->
+        lines.firstOrNull { it.name == h.lineName } ?: lines.firstOrNull()
+    }
+    val canResume = savedHistory != null && savedHistory.positionMs > 0L &&
+        matchedHistoryLine != null && savedHistory.episodeIdx in matchedHistoryLine.episodes.indices
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .captureBackKey { onBack() }
+            .background(Color(0xFF070B12)),
     ) {
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            if (detail.pic.isNotBlank()) {
-                AsyncImage(
-                    model = detail.pic,
-                    contentDescription = detail.name,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .width(100.dp)
-                        .aspectRatio(0.72f)
-                        .clip(RoundedCornerShape(8.dp)),
-                )
-            }
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                val meta = listOf(detail.year, detail.area, detail.typeName, detail.remarks)
-                    .filter { it.isNotBlank() }
-                    .joinToString(" · ")
-                if (meta.isNotBlank()) {
-                    Text(meta, style = MaterialTheme.typography.labelMedium, color = Color.White.copy(0.75f))
-                }
-                if (detail.director.isNotBlank()) {
-                    Text("导演：${detail.director}", style = MaterialTheme.typography.bodySmall, color = Color.White.copy(0.7f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-                if (detail.actor.isNotBlank()) {
-                    Text("主演：${detail.actor}", style = MaterialTheme.typography.bodySmall, color = Color.White.copy(0.7f), maxLines = 2, overflow = TextOverflow.Ellipsis)
-                }
-                Spacer(modifier = Modifier.height(4.dp))
-                GlassActionButton(
-                    icon = if (isFavorited) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-                    label = if (isFavorited) "已收藏" else "收藏",
-                    onClick = onToggleFavorite,
-                )
-            }
-        }
-
-        if (savedHistory != null && savedHistory.positionMs > 0L) {
-            val matchedLine = lines.firstOrNull { it.name == savedHistory.lineName } ?: lines.firstOrNull()
-            if (matchedLine != null && savedHistory.episodeIdx in matchedLine.episodes.indices) {
-                GlassActionButton(
-                    icon = Icons.Default.History,
-                    label = "继续观看 ${savedHistory.episodeName}（${formatTime(savedHistory.positionMs)}）",
-                    onClick = {
-                        onEpisodeSelected(matchedLine, savedHistory.episodeIdx, savedHistory.positionMs)
-                    },
-                )
-            }
-        }
-
-        if (detail.content.isNotBlank()) {
-            Text(
-                text = detail.content,
-                style = MaterialTheme.typography.bodySmall,
-                color = Color.White.copy(0.75f),
-                maxLines = 4,
-                overflow = TextOverflow.Ellipsis,
+        // 全屏暗化海报背景 + 液态暗角渐变
+        if (detail.pic.isNotBlank()) {
+            AsyncImage(
+                model = detail.pic,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                alpha = 0.28f,
+                modifier = Modifier.fillMaxSize(),
             )
         }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        0.0f to Color(0xCC070B12),
+                        0.45f to Color(0xE0090E18),
+                        1.0f to Color(0xF506090F),
+                    )
+                ),
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.horizontalGradient(
+                        0.0f to Color(0xE6070B12),
+                        0.55f to Color(0x66070B12),
+                        1.0f to Color(0xCC070B12),
+                    )
+                ),
+        )
 
-        if (lines.isEmpty()) {
-            Text("暂无可播放剧集", color = Color.White.copy(0.6f))
-            return@Column
-        }
-
-        if (lines.size > 1) {
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                itemsIndexed(lines) { idx, line ->
-                    GlassPillTab(
-                        title = line.name,
-                        isSelected = idx == safeLineIdx,
-                        onClick = { onLineSelected(idx) },
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(
+                    start = childPadding.start,
+                    end = childPadding.end,
+                    top = childPadding.top,
+                    bottom = 28.dp,
+                ),
+            verticalArrangement = Arrangement.spacedBy(20.dp),
+        ) {
+            // 顶部导航
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                GlassActionButton(
+                    icon = Icons.AutoMirrored.Filled.ArrowBack,
+                    label = "返回",
+                    onClick = onBack,
+                )
+                if (siteName.isNotBlank()) {
+                    Text(
+                        text = siteName,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = Color.White.copy(alpha = 0.7f),
                     )
                 }
             }
-        }
 
-        currentLine?.let { line ->
-            Text("选集（共 ${line.episodes.size} 集）", style = MaterialTheme.typography.labelLarge)
-            val rows = line.episodes.chunked(4)
-            rows.forEachIndexed { rowIdx, rowEpisodes ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    rowEpisodes.forEachIndexed { colIdx, ep ->
-                        val epIdx = rowIdx * 4 + colIdx
-                        val isLastWatched = savedHistory?.lineName == line.name && savedHistory.episodeIdx == epIdx
-                        Surface(
-                            onClick = { onEpisodeSelected(line, epIdx, 0L) },
-                            modifier = Modifier
-                                .weight(1f)
-                                .handleKeyEvents(onSelect = { onEpisodeSelected(line, epIdx, 0L) }),
-                            shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(8.dp)),
-                            colors = ClickableSurfaceDefaults.colors(
-                                containerColor = if (isLastWatched) Color.White.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.12f),
-                                contentColor = Color.White,
-                                focusedContainerColor = Color.White.copy(alpha = 0.94f),
-                                focusedContentColor = Color.Black,
+            // 上半屏：海报 + 影片信息 + 核心操作
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(24.dp),
+                verticalAlignment = Alignment.Top,
+            ) {
+                if (detail.pic.isNotBlank()) {
+                    AsyncImage(
+                        model = detail.pic,
+                        contentDescription = detail.name,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .width(172.dp)
+                            .aspectRatio(0.72f)
+                            .clip(RoundedCornerShape(14.dp))
+                            .border(
+                                border = LiquidGlass.borderStroke(width = 1.dp),
+                                shape = RoundedCornerShape(14.dp),
                             ),
-                        ) {
-                            Text(
-                                text = ep.name,
-                                style = MaterialTheme.typography.labelMedium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
-                            )
+                    )
+                }
+
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text(
+                        text = detail.name,
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+
+                    val chips = listOf(detail.year, detail.area, detail.typeName, detail.remarks)
+                        .filter { it.isNotBlank() }
+                    if (chips.isNotEmpty()) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            chips.forEach { label ->
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = Color.White.copy(alpha = 0.88f),
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(50))
+                                        .background(Color.White.copy(alpha = 0.14f))
+                                        .border(
+                                            1.dp,
+                                            Color.White.copy(alpha = 0.18f),
+                                            RoundedCornerShape(50),
+                                        )
+                                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                                )
+                            }
                         }
                     }
-                    repeat(4 - rowEpisodes.size) {
-                        Spacer(modifier = Modifier.weight(1f))
+
+                    if (detail.director.isNotBlank()) {
+                        Text(
+                            text = "导演：${detail.director}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color.White.copy(alpha = 0.72f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    if (detail.actor.isNotBlank()) {
+                        Text(
+                            text = "主演：${detail.actor}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color.White.copy(alpha = 0.72f),
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    if (detail.content.isNotBlank()) {
+                        Text(
+                            text = detail.content,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = Color.White.copy(alpha = 0.82f),
+                            maxLines = 4,
+                            overflow = TextOverflow.Ellipsis,
+                            lineHeight = 22.sp,
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(4.dp))
+
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (canResume && matchedHistoryLine != null && savedHistory != null) {
+                            Button(
+                                modifier = Modifier
+                                    .focusOnLaunched()
+                                    .handleKeyEvents(
+                                        onSelect = {
+                                            onEpisodeSelected(
+                                                matchedHistoryLine,
+                                                savedHistory.episodeIdx,
+                                                savedHistory.positionMs,
+                                            )
+                                        }
+                                    ),
+                                onClick = {
+                                    onEpisodeSelected(
+                                        matchedHistoryLine,
+                                        savedHistory.episodeIdx,
+                                        savedHistory.positionMs,
+                                    )
+                                },
+                                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
+                                shape = ButtonDefaults.shape(shape = RoundedCornerShape(50)),
+                                colors = ButtonDefaults.colors(
+                                    containerColor = Color.White.copy(alpha = 0.9f),
+                                    contentColor = Color.Black,
+                                    focusedContainerColor = Color.White,
+                                    focusedContentColor = Color.Black,
+                                ),
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Text(
+                                        text = "继续观看 ${savedHistory.episodeName}（${formatTime(savedHistory.positionMs)}）",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                }
+                            }
+                        } else if (currentLine != null && currentLine.episodes.isNotEmpty()) {
+                            Button(
+                                modifier = Modifier
+                                    .focusOnLaunched()
+                                    .handleKeyEvents(
+                                        onSelect = { onEpisodeSelected(currentLine, 0, 0L) }
+                                    ),
+                                onClick = { onEpisodeSelected(currentLine, 0, 0L) },
+                                contentPadding = PaddingValues(horizontal = 22.dp, vertical = 10.dp),
+                                shape = ButtonDefaults.shape(shape = RoundedCornerShape(50)),
+                                colors = ButtonDefaults.colors(
+                                    containerColor = Color.White.copy(alpha = 0.9f),
+                                    contentColor = Color.Black,
+                                    focusedContainerColor = Color.White,
+                                    focusedContentColor = Color.Black,
+                                ),
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Text(
+                                        text = "立即播放",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                }
+                            }
+                        }
+
+                        GlassActionButton(
+                            modifier = if (!canResume && (currentLine == null || currentLine.episodes.isEmpty())) {
+                                Modifier.focusOnLaunched()
+                            } else Modifier,
+                            icon = if (isFavorited) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                            label = if (isFavorited) "已收藏" else "收藏",
+                            onClick = onToggleFavorite,
+                        )
+                    }
+                }
+            }
+
+            // 下半屏：线路切换 + 分段选集网格
+            if (lines.isEmpty()) {
+                Text("暂无可播放剧集", color = Color.White.copy(alpha = 0.6f))
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    if (lines.size > 1) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Text(
+                                text = "播放线路",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = Color.White.copy(alpha = 0.78f),
+                            )
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                itemsIndexed(lines) { idx, line ->
+                                    GlassPillTab(
+                                        title = line.name,
+                                        isSelected = idx == safeLineIdx,
+                                        onClick = { onLineSelected(idx) },
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    currentLine?.let { line ->
+                        val total = line.episodes.size
+                        val chunkCount = (total + chunkSize - 1) / chunkSize
+                        val safeChunkIdx = selectedChunkIdx.coerceIn(0, (chunkCount - 1).coerceAtLeast(0))
+                        val startIdx = safeChunkIdx * chunkSize
+                        val endIdx = (startIdx + chunkSize).coerceAtMost(total)
+                        val visibleEpisodes = line.episodes.subList(startIdx, endIdx)
+
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Text(
+                                text = "选集（共 $total 集）",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = Color.White.copy(alpha = 0.9f),
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            if (chunkCount > 1) {
+                                LazyRow(
+                                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    itemsIndexed(List(chunkCount) { it }) { cIdx, _ ->
+                                        val s = cIdx * chunkSize + 1
+                                        val e = ((cIdx + 1) * chunkSize).coerceAtMost(total)
+                                        GlassPillTab(
+                                            title = "$s-$e",
+                                            isSelected = cIdx == safeChunkIdx,
+                                            onClick = { selectedChunkIdx = cIdx },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        val columns = 8
+                        visibleEpisodes.chunked(columns).forEachIndexed { rowIdx, rowEpisodes ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                rowEpisodes.forEachIndexed { colIdx, ep ->
+                                    val epIdx = startIdx + rowIdx * columns + colIdx
+                                    val isLastWatched = savedHistory?.lineName == line.name &&
+                                        savedHistory.episodeIdx == epIdx
+                                    Surface(
+                                        onClick = { onEpisodeSelected(line, epIdx, 0L) },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .handleKeyEvents(onSelect = { onEpisodeSelected(line, epIdx, 0L) }),
+                                        shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(10.dp)),
+                                        colors = ClickableSurfaceDefaults.colors(
+                                            containerColor = if (isLastWatched) Color(0x4060A5FA) else Color.White.copy(alpha = 0.12f),
+                                            contentColor = Color.White,
+                                            focusedContainerColor = Color.White.copy(alpha = 0.95f),
+                                            focusedContentColor = Color.Black,
+                                        ),
+                                        border = ClickableSurfaceDefaults.border(
+                                            border = Border(
+                                                BorderStroke(
+                                                    1.dp,
+                                                    if (isLastWatched) Color(0xFF60A5FA) else Color.White.copy(alpha = 0.16f),
+                                                )
+                                            ),
+                                            focusedBorder = Border(LiquidGlass.borderStroke(width = 1.5.dp, focused = true)),
+                                        ),
+                                    ) {
+                                        Text(
+                                            text = ep.name,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                                        )
+                                    }
+                                }
+                                repeat(columns - rowEpisodes.size) {
+                                    Spacer(modifier = Modifier.weight(1f))
+                                }
+                            }
+                        }
                     }
                 }
             }
