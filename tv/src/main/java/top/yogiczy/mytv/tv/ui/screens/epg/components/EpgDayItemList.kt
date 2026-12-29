@@ -37,7 +37,8 @@ fun EpgDayItemList(
     val currentDay = currentDayProvider()
 
     val itemFocusRequesterList = List(dayList.size) { FocusRequester() }
-    val listState = rememberLazyListState(max(0, dayList.indexOf(currentDay) - 2))
+    val selectedIdx = dayList.indexOf(currentDay).coerceAtLeast(0)
+    val listState = rememberLazyListState(max(0, selectedIdx - 2))
 
     LaunchedEffect(listState) {
         snapshotFlow { listState.isScrollInProgress }
@@ -47,12 +48,15 @@ fun EpgDayItemList(
 
     LazyColumn(
         modifier = modifier.ifElse(
-            LocalSettings.current.uiFocusOptimize,
-            Modifier.saveFocusRestorer { itemFocusRequesterList[dayList.indexOf(currentDay)] },
+            LocalSettings.current.uiFocusOptimize && itemFocusRequesterList.isNotEmpty(),
+            Modifier.saveFocusRestorer {
+                val safeIdx = dayList.indexOf(currentDay).coerceIn(0, itemFocusRequesterList.lastIndex)
+                itemFocusRequesterList[safeIdx]
+            },
         ),
         state = listState,
         contentPadding = PaddingValues(vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         itemsIndexed(dayList) { index, day ->
             EpgDayItem(

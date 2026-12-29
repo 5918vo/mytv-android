@@ -114,6 +114,13 @@ private fun VideoPlayerControllerPositionProgress(
     val duration = durationProvider()
     val timeFormat = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
 
+    val span = (duration.second - duration.first).toFloat()
+    val progress = if (span > 0f) {
+        ((currentPosition - duration.first) / span).coerceIn(0f, 1f)
+    } else {
+        0f
+    }
+
     Row(
         modifier = modifier,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -124,7 +131,7 @@ private fun VideoPlayerControllerPositionProgress(
         )
 
         ProgressBar(
-            process = (currentPosition - duration.first) / (duration.second - duration.first).toFloat(),
+            process = progress,
             modifier = Modifier
                 .weight(1f)
                 .height(6.dp),

@@ -30,6 +30,7 @@ import top.yogiczy.mytv.core.data.entities.vod.VodFilterGroup
 import top.yogiczy.mytv.core.data.entities.vod.VodFilterOption
 import top.yogiczy.mytv.core.data.entities.vod.VodHomeResult
 import top.yogiczy.mytv.core.data.entities.vod.VodItem
+import top.yogiczy.mytv.core.data.entities.vod.VodLiveSource
 import top.yogiczy.mytv.core.data.entities.vod.VodPageResult
 import top.yogiczy.mytv.core.data.entities.vod.VodParse
 import top.yogiczy.mytv.core.data.entities.vod.VodPlayLine
@@ -38,6 +39,8 @@ import top.yogiczy.mytv.core.data.entities.vod.VodRepoEntry
 import top.yogiczy.mytv.core.data.entities.vod.VodRule
 import top.yogiczy.mytv.core.data.entities.vod.VodSearchResult
 import top.yogiczy.mytv.core.data.entities.vod.VodSite
+import top.yogiczy.mytv.core.data.entities.vod.VodSubtitle
+import top.yogiczy.mytv.core.data.network.DohDns
 import java.io.IOException
 import java.io.StringReader
 import java.net.URI
@@ -61,7 +64,9 @@ object VodRepository {
     private const val HOME_CACHE_TTL_MS = 5 * 60_000L
     private const val CATEGORY_CACHE_TTL_MS = 3 * 60_000L
     private const val DETAIL_CACHE_TTL_MS = 10 * 60_000L
+    private const val PLAY_URL_CACHE_TTL_MS = 90_000L
     private const val MAX_CACHE_ENTRIES = 64
+    private const val MAX_PLAY_CACHE_ENTRIES = 16
     private const val SEARCH_SITE_TIMEOUT_MS = 4_500L
     private const val MAX_SEARCH_RESULTS_PER_SITE = 8
 
@@ -119,15 +124,20 @@ object VodRepository {
     private val homeCache = TtlCache<VodHomeResult>(HOME_CACHE_TTL_MS)
     private val categoryCache = TtlCache<VodPageResult>(CATEGORY_CACHE_TTL_MS)
     private val detailCache = TtlCache<VodDetail>(DETAIL_CACHE_TTL_MS)
+    private val playUrlCache = TtlCache<VodPlayResult>(PLAY_URL_CACHE_TTL_MS, MAX_PLAY_CACHE_ENTRIES)
 
     fun clearCache() {
         configCache.clear()
         homeCache.clear()
         categoryCache.clear()
         detailCache.clear()
+        playUrlCache.clear()
+        SpiderLoader.clearInstances()
+        DohDns.clearCache()
     }
 
     private val client = OkHttpClient.Builder()
+        .dns(DohDns)
         .connectTimeout(8, TimeUnit.SECONDS)
         .readTimeout(15, TimeUnit.SECONDS)
         .followRedirects(true)
@@ -238,6 +248,7 @@ object VodRepository {
         val flags = parseStringList(root["flags"])
         val rules = parseRules(root["rules"])
         val ads = parseStringList(root["ads"])
+        val liveSources = parseLiveSources(trimmed, livesArray)
 
         val directSites = mutableListOf<VodSite>()
         var skippedSpiderCount = 0
@@ -300,6 +311,7 @@ object VodRepository {
             flags = flags,
             rules = rules,
             ads = ads,
+            liveSources = liveSources,
             skippedSpiderCount = skippedSpiderCount,
             liveUrlCount = livesArray.size,
         )
@@ -604,43 +616,74 @@ object VodRepository {
         episodeUrl: String,
         allFlags: List<String>,
         config: VodConfig? = null,
-    ): Result<VodPlayResult> = runCatching {
-        val baseResult = when (site.type) {
-            3 -> {
-                val raw = SpiderLoader.playerContent(site, flag, episodeUrl, allFlags)
-                parsePlayerContentResult(parseJsonObject(raw))
-            }
-            4 -> {
-                val query = buildString {
-                    append("play=${encode(episodeUrl)}&flag=${encode(flag)}")
-                    if (site.ext.isNotBlank()) append("&ext=${encode(site.ext)}")
+    ): Result<VodPlayResult> {
+        val cacheKey = "${site.type}|${site.key}|${site.api}|$flag|$episodeUrl"
+        playUrlCache.get(cacheKey)?.let { return Result.success(it) }
+
+        return runCatching {
+            val baseResult = when (site.type) {
+                3 -> {
+                    val raw = SpiderLoader.playerContent(site, flag, episodeUrl, allFlags)
+                    parsePlayerContentResult(parseJsonObject(raw))
                 }
-                val root = fetchJsonObject(appendQuery(site.api, query), site.header)
-                parsePlayerContentResult(root)
+                4 -> {
+                    val query = buildString {
+                        append("play=${encode(episodeUrl)}&flag=${encode(flag)}")
+                        if (site.ext.isNotBlank()) append("&ext=${encode(site.ext)}")
+                    }
+                    val root = fetchJsonObject(appendQuery(site.api, query), site.header)
+                    parsePlayerContentResult(root)
+                }
+                else -> {
+                    val (cleanUrl, inlineHeaders) = parseHeaderUrl(episodeUrl)
+                    val needParse = config != null && config.flags.any { flag.contains(it, ignoreCase = true) }
+                    VodPlayResult(
+                        url = cleanUrl,
+                        headers = site.header + inlineHeaders,
+                        parse = if (needParse) 1 else 0,
+                        jx = if (needParse) 1 else 0,
+                    )
+                }
             }
-            else -> {
-                val (cleanUrl, inlineHeaders) = parseHeaderUrl(episodeUrl)
-                val needParse = config != null && config.flags.any { flag.contains(it, ignoreCase = true) }
-                VodPlayResult(
-                    url = cleanUrl,
-                    headers = site.header + inlineHeaders,
-                    parse = if (needParse) 1 else 0,
-                    jx = if (needParse) 1 else 0,
-                )
+
+            // 若返回 jx=1 或命中顶层 flags，优先尝试顶层 parses (type=1 JSON 官解)
+            if ((baseResult.jx == 1 || baseResult.parse == 1) && config != null && config.parses.isNotEmpty() &&
+                baseResult.url.startsWith("http", ignoreCase = true) && !isDirectPlayableUrl(baseResult.url)
+            ) {
+                val parsedViaApi = tryJsonParses(baseResult.url, flag, config.parses)
+                if (parsedViaApi != null) {
+                    return@runCatching parsedViaApi.copy(
+                        subs = parsedViaApi.subs.ifEmpty { baseResult.subs },
+                    )
+                }
+            }
+
+            baseResult
+        }.onSuccess { resolved ->
+            if (resolved.url.isNotBlank() && resolved.parse == 0) {
+                playUrlCache.put(cacheKey, resolved)
             }
         }
+    }
 
-        // 若返回 jx=1 或命中顶层 flags，优先尝试顶层 parses (type=1 JSON 官解)
-        if ((baseResult.jx == 1 || baseResult.parse == 1) && config != null && config.parses.isNotEmpty() &&
-            baseResult.url.startsWith("http", ignoreCase = true) && !isDirectPlayableUrl(baseResult.url)
-        ) {
-            val parsedViaApi = tryJsonParses(baseResult.url, flag, config.parses)
-            if (parsedViaApi != null) {
-                return@runCatching parsedViaApi
+    /**
+     * 静默预取下一集播放地址并写入短 TTL 缓存，确保切集/连播零等待。
+     */
+    suspend fun prefetchPlayUrl(
+        site: VodSite,
+        flag: String,
+        episodeUrl: String,
+        allFlags: List<String> = emptyList(),
+        config: VodConfig? = null,
+    ) {
+        if (episodeUrl.isBlank()) return
+        val cacheKey = "${site.type}|${site.key}|${site.api}|$flag|$episodeUrl"
+        if (playUrlCache.get(cacheKey) != null) return
+        runCatching {
+            withTimeoutOrNull(6_000L) {
+                resolvePlayUrl(site, flag, episodeUrl, allFlags, config)
             }
         }
-
-        baseResult
     }
 
     private suspend fun tryJsonParses(
@@ -709,14 +752,132 @@ object VodRepository {
         val (cleanUrl, inlineHeaders) = parseHeaderUrl(primaryRaw)
         headers.putAll(inlineHeaders)
 
+        val cleanedExtraUrls = ArrayList<Pair<String, String>>(extraUrls.size)
+        val extraUrlHeaders = LinkedHashMap<String, Map<String, String>>()
+        for ((label, raw) in extraUrls) {
+            val (qUrl, qHeaders) = parseHeaderUrl(raw)
+            if (qUrl.isNotEmpty()) {
+                cleanedExtraUrls.add(label to qUrl)
+                if (qHeaders.isNotEmpty()) {
+                    extraUrlHeaders[qUrl] = headers + qHeaders
+                }
+            }
+        }
+
+        val subs = parseSubtitles(root["subs"])
+
         return VodPlayResult(
             url = cleanUrl,
             headers = headers,
             parse = parse,
             jx = jx,
             click = click,
-            extraUrls = extraUrls.map { (label, raw) -> label to parseHeaderUrl(raw).first },
+            extraUrls = cleanedExtraUrls,
+            subs = subs,
+            extraUrlHeaders = extraUrlHeaders,
         )
+    }
+
+    private fun parseSubtitles(el: JsonElement?): List<VodSubtitle> {
+        val arr = el.asArrayOrNull() ?: return emptyList()
+        return buildList {
+            for ((idx, item) in arr.withIndex()) {
+                when (item) {
+                    is JsonObject -> {
+                        val rawUrl = item.str("url")
+                        val (cleanUrl, _) = parseHeaderUrl(rawUrl)
+                        if (!cleanUrl.startsWith("http", ignoreCase = true)) continue
+                        val name = item.str("name").ifEmpty { "字幕 ${idx + 1}" }
+                        val lang = item.str("lang")
+                        val format = normalizeSubtitleFormat(item.str("format"), cleanUrl)
+                        add(VodSubtitle(url = cleanUrl, name = name, lang = lang, format = format))
+                    }
+                    is JsonPrimitive -> {
+                        val rawUrl = item.contentOrNull?.trim().orEmpty()
+                        val (cleanUrl, _) = parseHeaderUrl(rawUrl)
+                        if (!cleanUrl.startsWith("http", ignoreCase = true)) continue
+                        add(
+                            VodSubtitle(
+                                url = cleanUrl,
+                                name = "外挂字幕 ${idx + 1}",
+                                format = normalizeSubtitleFormat("", cleanUrl),
+                            )
+                        )
+                    }
+                    else -> Unit
+                }
+            }
+        }
+    }
+
+    private fun normalizeSubtitleFormat(rawFormat: String, url: String): String {
+        val fmt = rawFormat.trim().lowercase()
+        if (fmt.contains('/')) return fmt
+        return when {
+            fmt == "vtt" || fmt == "webvtt" -> "text/vtt"
+            fmt == "srt" || fmt == "subrip" -> "application/x-subrip"
+            fmt == "ass" || fmt == "ssa" -> "text/x-ssa"
+            else -> {
+                val clean = url.substringBefore('?').substringBefore('#').lowercase()
+                when {
+                    clean.endsWith(".vtt") -> "text/vtt"
+                    clean.endsWith(".ass") || clean.endsWith(".ssa") -> "text/x-ssa"
+                    clean.endsWith(".srt") -> "application/x-subrip"
+                    else -> "application/x-subrip"
+                }
+            }
+        }
+    }
+
+    private fun parseLiveSources(configUrl: String, arr: JsonArray): List<VodLiveSource> {
+        return buildList {
+            for (item in arr) {
+                val obj = item as? JsonObject ?: continue
+                val rawUrl = obj.str("url")
+                if (rawUrl.isNotEmpty()) {
+                    val resolved = resolveRelativeUrl(configUrl, rawUrl)
+                    if (resolved.startsWith("http", ignoreCase = true)) {
+                        val name = obj.str("name").ifEmpty { "TVBox 直播 ${size + 1}" }
+                        add(
+                            VodLiveSource(
+                                name = name,
+                                url = resolved,
+                                epg = obj.str("epg"),
+                                ua = obj.str("ua"),
+                            )
+                        )
+                    }
+                } else {
+                    // 兼容旧版 lives 嵌套 channels 结构
+                    val channels = obj["channels"].asArrayOrNull() ?: continue
+                    val groupName = obj.str("group").ifEmpty { "TVBox 直播" }
+                    for (ch in channels) {
+                        val chObj = ch as? JsonObject ?: continue
+                        val urls = parseStringList(chObj["urls"])
+                        for (u in urls) {
+                            val clean = u.substringAfter("ext=", u)
+                            val resolved = resolveRelativeUrl(configUrl, clean)
+                            if (resolved.startsWith("http", ignoreCase = true)) {
+                                add(
+                                    VodLiveSource(
+                                        name = chObj.str("name").ifEmpty { groupName },
+                                        url = resolved,
+                                        epg = chObj.str("epg"),
+                                        ua = chObj.str("ua"),
+                                    )
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }.distinctBy { it.url }
+    }
+
+    private fun resolveRelativeUrl(configUrl: String, target: String): String {
+        val trimmed = target.trim()
+        if (trimmed.isEmpty() || trimmed.startsWith("http", ignoreCase = true)) return trimmed
+        return runCatching { URI(configUrl).resolve(trimmed).toString() }.getOrDefault(trimmed)
     }
 
     private fun parseJsonDetail(root: JsonObject, vodId: String, allowNonHttpId: Boolean): VodDetail {

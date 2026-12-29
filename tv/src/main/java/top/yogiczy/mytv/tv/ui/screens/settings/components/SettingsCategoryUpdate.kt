@@ -7,7 +7,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.viewmodel.compose.viewModel
-import androidx.tv.material3.Switch
 import kotlinx.coroutines.launch
 import top.yogiczy.mytv.tv.ui.screens.settings.SettingsViewModel
 import top.yogiczy.mytv.tv.ui.screens.update.UpdateViewModel
@@ -69,7 +68,7 @@ fun SettingsCategoryUpdate(
                 supportingContent = if (settingsViewModel.updateForceRemind) "检测到新版本时会全屏提醒"
                 else "检测到新版本时仅消息提示",
                 trailingContent = {
-                    Switch(settingsViewModel.updateForceRemind, null)
+                    SettingsSwitch(settingsViewModel.updateForceRemind)
                 },
                 onSelected = {
                     settingsViewModel.updateForceRemind = !settingsViewModel.updateForceRemind

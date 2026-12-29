@@ -27,6 +27,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import androidx.tv.material3.Border
 import androidx.tv.material3.Icon
 import androidx.tv.material3.ListItem
 import androidx.tv.material3.ListItemDefaults
@@ -96,6 +97,20 @@ private fun SettingsCategoryItem(
             selectedContentColor = Color.White,
             focusedContainerColor = Color.White.copy(alpha = 0.94f),
             focusedContentColor = Color.Black,
+        ),
+        border = ListItemDefaults.border(
+            selectedBorder = Border(
+                border = LiquidGlass.borderStroke(width = 1.dp, selected = true),
+                shape = itemShape,
+            ),
+            focusedBorder = Border(
+                border = LiquidGlass.borderStroke(width = 1.5.dp, focused = true),
+                shape = itemShape,
+            ),
+            focusedSelectedBorder = Border(
+                border = LiquidGlass.borderStroke(width = 1.5.dp, focused = true),
+                shape = itemShape,
+            ),
         ),
         selected = isSelected,
         onClick = { },

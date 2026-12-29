@@ -30,6 +30,7 @@ fun SettingsCategoryContent(
         when (currentCategory) {
             SettingsCategories.ABOUT -> SettingsCategoryAbout()
             SettingsCategories.APP -> SettingsCategoryApp()
+            SettingsCategories.VOD -> SettingsCategoryVod()
             SettingsCategories.IPTV -> SettingsCategoryIptv(
                 channelGroupListProvider = channelGroupListProvider,
             )

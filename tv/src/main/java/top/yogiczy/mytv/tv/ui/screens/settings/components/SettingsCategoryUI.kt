@@ -9,7 +9,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.lifecycle.viewmodel.compose.viewModel
-import androidx.tv.material3.Switch
 import top.yogiczy.mytv.core.data.utils.Constants
 import top.yogiczy.mytv.core.util.utils.humanizeMs
 import top.yogiczy.mytv.tv.ui.material.LocalPopupManager
@@ -30,7 +29,7 @@ fun SettingsCategoryUI(
                 headlineContent = "节目进度",
                 supportingContent = "在频道项底部显示当前节目进度条",
                 trailingContent = {
-                    Switch(settingsViewModel.uiShowEpgProgrammeProgress, null)
+                    SettingsSwitch(settingsViewModel.uiShowEpgProgrammeProgress)
                 },
                 onSelected = {
                     settingsViewModel.uiShowEpgProgrammeProgress =
@@ -44,7 +43,7 @@ fun SettingsCategoryUI(
                 headlineContent = "常驻底部节目进度",
                 supportingContent = "在播放器底部显示当前节目进度条",
                 trailingContent = {
-                    Switch(settingsViewModel.uiShowEpgProgrammePermanentProgress, null)
+                    SettingsSwitch(settingsViewModel.uiShowEpgProgrammePermanentProgress)
                 },
                 onSelected = {
                     settingsViewModel.uiShowEpgProgrammePermanentProgress =
@@ -57,7 +56,7 @@ fun SettingsCategoryUI(
             SettingsListItem(
                 headlineContent = "台标显示",
                 trailingContent = {
-                    Switch(settingsViewModel.uiShowChannelLogo, null)
+                    SettingsSwitch(settingsViewModel.uiShowChannelLogo)
                 },
                 onSelected = {
                     settingsViewModel.uiShowChannelLogo = !settingsViewModel.uiShowChannelLogo
@@ -70,7 +69,7 @@ fun SettingsCategoryUI(
                 headlineContent = "经典选台界面",
                 supportingContent = "将选台界面替换为经典三段式结构",
                 trailingContent = {
-                    Switch(settingsViewModel.uiUseClassicPanelScreen, null)
+                    SettingsSwitch(settingsViewModel.uiUseClassicPanelScreen)
                 },
                 onSelected = {
                     settingsViewModel.uiUseClassicPanelScreen =
@@ -209,7 +208,7 @@ fun SettingsCategoryUI(
                 headlineContent = "焦点优化",
                 supportingContent = "关闭后可解决触摸设备在部分场景下闪退",
                 trailingContent = {
-                    Switch(settingsViewModel.uiFocusOptimize, null)
+                    SettingsSwitch(settingsViewModel.uiFocusOptimize)
                 },
                 onSelected = {
                     settingsViewModel.uiFocusOptimize = !settingsViewModel.uiFocusOptimize

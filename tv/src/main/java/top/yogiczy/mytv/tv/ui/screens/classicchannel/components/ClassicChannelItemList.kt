@@ -6,13 +6,19 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -31,14 +37,18 @@ import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.DenseListItem
+import androidx.tv.material3.Icon
 import androidx.tv.material3.ListItemDefaults
-import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
+import kotlinx.collections.immutable.ImmutableList
+import kotlinx.collections.immutable.persistentListOf
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import top.yogiczy.mytv.core.data.entities.channel.Channel
@@ -65,10 +75,13 @@ fun ClassicChannelItemList(
     channelGroupProvider: () -> ChannelGroup = { ChannelGroup() },
     channelListProvider: () -> ChannelList = { ChannelList() },
     initialChannelProvider: () -> Channel = { Channel() },
+    currentChannelProvider: () -> Channel = initialChannelProvider,
     showChannelLogoProvider: () -> Boolean = { false },
+    channelFavoriteEnabledProvider: () -> Boolean = { true },
+    channelFavoriteListProvider: () -> ImmutableList<String> = { persistentListOf() },
     onChannelSelected: (Channel) -> Unit = {},
     onChannelFavoriteToggle: (Channel) -> Unit = {},
-    onChannelFocused: (Channel) -> Unit = { },
+    onChannelFocused: (Channel) -> Unit = {},
     epgListProvider: () -> EpgList = { EpgList() },
     showEpgProgrammeProgressProvider: () -> Boolean = { false },
     inFavoriteModeProvider: () -> Boolean = { false },
@@ -78,6 +91,9 @@ fun ClassicChannelItemList(
     val channelGroup = channelGroupProvider()
     val channelList = channelListProvider()
     val initialChannel = initialChannelProvider()
+    val currentChannel = currentChannelProvider()
+    val favoriteEnabled = channelFavoriteEnabledProvider()
+    val favoriteNames = channelFavoriteListProvider()
     val itemFocusRequesterList =
         remember(channelList) { List(channelList.size) { FocusRequester() } }
 
@@ -107,6 +123,7 @@ fun ClassicChannelItemList(
     val firstFocusRequester = remember { FocusRequester() }
     val lastFocusRequester = remember { FocusRequester() }
     fun scrollToFirst() {
+        if (channelList.isEmpty()) return
         coroutineScope.launch {
             listState.scrollToItem(0)
             firstFocusRequester.saveRequestFocus()
@@ -114,76 +131,89 @@ fun ClassicChannelItemList(
     }
 
     fun scrollToLast() {
+        if (channelList.isEmpty()) return
         coroutineScope.launch {
             listState.scrollToItem(channelList.lastIndex)
             lastFocusRequester.saveRequestFocus()
         }
     }
 
-    LazyColumn(
-        modifier = modifier
-            .fillMaxHeight()
-            .width(if (showChannelLogoProvider()) 280.dp else 220.dp)
-            .background(MaterialTheme.colorScheme.surface.copy(0.8f))
-            .ifElse(
-                LocalSettings.current.uiFocusOptimize,
-                Modifier.saveFocusRestorer {
-                    itemFocusRequesterList[channelList.indexOf(focusedChannel)]
-                },
-            ),
-        state = listState,
-        contentPadding = PaddingValues(8.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        itemsIndexed(channelList, key = { _, channel -> channel.hashCode() }) { index, channel ->
-            val isSelected by remember { derivedStateOf { channel == focusedChannel } }
-            val initialFocused by remember {
-                derivedStateOf { !hasFocused && channel == initialChannel }
-            }
+    Row(modifier = modifier.fillMaxHeight()) {
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxHeight()
+                .width(if (showChannelLogoProvider()) 288.dp else 232.dp)
+                .background(Color(0xDF121D33))
+                .ifElse(
+                    LocalSettings.current.uiFocusOptimize,
+                    Modifier.saveFocusRestorer {
+                        itemFocusRequesterList.getOrNull(channelList.indexOf(focusedChannel))
+                            ?: FocusRequester.Default
+                    },
+                ),
+            state = listState,
+            contentPadding = PaddingValues(10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            itemsIndexed(channelList, key = { index, channel -> "${index}_${channel.hashCode()}" }) { index, channel ->
+                val isSelected by remember { derivedStateOf { channel == focusedChannel } }
+                val initialFocused by remember {
+                    derivedStateOf { !hasFocused && channel == initialChannel }
+                }
 
-            ClassicChannelItem(
-                modifier = Modifier
-                    .ifElse(
-                        index == 0,
-                        Modifier
-                            .focusRequester(firstFocusRequester)
-                            .handleKeyEvents(onUp = { scrollToLast() })
-                    )
-                    .ifElse(
-                        index == channelList.lastIndex,
-                        Modifier
-                            .focusRequester(lastFocusRequester)
-                            .handleKeyEvents(onDown = { scrollToFirst() })
-                    ),
-                channelProvider = { channel },
-                onChannelSelected = { onChannelSelected(channel) },
-                onChannelFavoriteToggle = {
-                    if (inFavoriteModeProvider()) {
-                        if (channelList.size == 1) {
-                            focusManager.moveFocus(FocusDirection.Left)
-                        } else if (channelList.first() == channel) {
-                            focusManager.moveFocus(FocusDirection.Down)
-                        } else if (channelList.last() == channel) {
-                            focusManager.moveFocus(FocusDirection.Up)
-                        } else {
-                            focusManager.moveFocus(FocusDirection.Down)
+                ClassicChannelItem(
+                    modifier = Modifier
+                        .ifElse(
+                            index == 0,
+                            Modifier
+                                .focusRequester(firstFocusRequester)
+                                .handleKeyEvents(onUp = { scrollToLast() })
+                        )
+                        .ifElse(
+                            index == channelList.lastIndex,
+                            Modifier
+                                .focusRequester(lastFocusRequester)
+                                .handleKeyEvents(onDown = { scrollToFirst() })
+                        ),
+                    channelProvider = { channel },
+                    isPlayingProvider = { channel == currentChannel },
+                    isFavoriteProvider = { favoriteEnabled && favoriteNames.contains(channel.name) },
+                    onChannelSelected = { onChannelSelected(channel) },
+                    onChannelFavoriteToggle = {
+                        if (inFavoriteModeProvider()) {
+                            if (channelList.size == 1) {
+                                focusManager.moveFocus(FocusDirection.Left)
+                            } else if (channelList.first() == channel) {
+                                focusManager.moveFocus(FocusDirection.Down)
+                            } else if (channelList.last() == channel) {
+                                focusManager.moveFocus(FocusDirection.Up)
+                            } else {
+                                focusManager.moveFocus(FocusDirection.Down)
+                            }
                         }
-                    }
-                    onChannelFavoriteToggle(channel)
-                },
-                onChannelFocused = {
-                    focusedChannel = channel
-                    onChannelFocusedDebounce.send()
-                },
-                recentEpgProgrammeProvider = { epgListProvider().recentProgramme(channel) },
-                showEpgProgrammeProgressProvider = showEpgProgrammeProgressProvider,
-                focusRequesterProvider = { itemFocusRequesterList[index] },
-                initialFocusedProvider = { initialFocused },
-                onInitialFocused = { hasFocused = true },
-                isSelectedProvider = { isSelected },
-                showChannelLogoProvider = showChannelLogoProvider,
-            )
+                        onChannelFavoriteToggle(channel)
+                    },
+                    onChannelFocused = {
+                        focusedChannel = channel
+                        onChannelFocusedDebounce.send()
+                    },
+                    recentEpgProgrammeProvider = { epgListProvider().recentProgramme(channel) },
+                    showEpgProgrammeProgressProvider = showEpgProgrammeProgressProvider,
+                    focusRequesterProvider = { itemFocusRequesterList[index] },
+                    initialFocusedProvider = { initialFocused },
+                    onInitialFocused = { hasFocused = true },
+                    isSelectedProvider = { isSelected },
+                    showChannelLogoProvider = showChannelLogoProvider,
+                )
+            }
         }
+
+        Box(
+            modifier = Modifier
+                .width(1.dp)
+                .fillMaxHeight()
+                .background(Color.White.copy(alpha = 0.08f)),
+        )
     }
 }
 
@@ -191,6 +221,8 @@ fun ClassicChannelItemList(
 private fun ClassicChannelItem(
     modifier: Modifier = Modifier,
     channelProvider: () -> Channel = { Channel() },
+    isPlayingProvider: () -> Boolean = { false },
+    isFavoriteProvider: () -> Boolean = { false },
     showChannelLogoProvider: () -> Boolean = { false },
     onChannelSelected: () -> Unit = {},
     onChannelFavoriteToggle: () -> Unit = {},
@@ -203,9 +235,13 @@ private fun ClassicChannelItem(
     isSelectedProvider: () -> Boolean = { false },
 ) {
     val channel = channelProvider()
+    val isPlaying = isPlayingProvider()
+    val isFavorite = isFavoriteProvider()
+    val isSelected = isSelectedProvider()
     val nowEpgProgramme = recentEpgProgrammeProvider()?.now
     val showEpgProgrammeProgress = showEpgProgrammeProgressProvider()
     val focusRequester = focusRequesterProvider()
+    val itemShape = remember { RoundedCornerShape(12.dp) }
 
     var isFocused by remember { mutableStateOf(false) }
 
@@ -223,7 +259,7 @@ private fun ClassicChannelItem(
         if (showChannelLogoProvider()) {
             Box(
                 modifier = Modifier
-                    .width(60.dp)
+                    .width(56.dp)
                     .fillMaxHeight()
             ) {
                 ChannelItemLogo(
@@ -233,7 +269,7 @@ private fun ClassicChannelItem(
             }
         }
 
-        Box(modifier = modifier.clip(ListItemDefaults.shape().shape)) {
+        Box(modifier = modifier.clip(itemShape)) {
             DenseListItem(
                 modifier = Modifier
                     .focusRequester(focusRequester)
@@ -245,25 +281,61 @@ private fun ClassicChannelItem(
                         onSelect = onChannelSelected,
                         onLongSelect = onChannelFavoriteToggle,
                     ),
+                shape = ListItemDefaults.shape(shape = itemShape),
                 colors = ListItemDefaults.colors(
-                    focusedContainerColor = MaterialTheme.colorScheme.onSurface,
-                    selectedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                    selectedContentColor = MaterialTheme.colorScheme.onSurface,
+                    containerColor = Color.White.copy(alpha = 0.05f),
+                    contentColor = Color.White,
+                    selectedContainerColor = Color.White.copy(alpha = 0.14f),
+                    selectedContentColor = Color.White,
+                    focusedContainerColor = Color.White.copy(alpha = 0.94f),
+                    focusedContentColor = Color.Black,
+                    focusedSelectedContainerColor = Color.White.copy(alpha = 0.94f),
+                    focusedSelectedContentColor = Color.Black,
                 ),
-                selected = isSelectedProvider(),
+                scale = ListItemDefaults.scale(focusedScale = 1.02f),
+                selected = isSelected,
                 onClick = {},
                 headlineContent = {
-                    Text(
-                        channel.name,
-                        maxLines = 1,
-                        modifier = Modifier.ifElse(isFocused, Modifier.basicMarquee()),
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        if (isPlaying) {
+                            Box(
+                                modifier = Modifier
+                                    .size(6.dp)
+                                    .clip(CircleShape)
+                                    .background(if (isFocused) Color(0xFF16A34A) else Color(0xFF4ADE80)),
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                        }
+
+                        Text(
+                            channel.name,
+                            fontWeight = if (isFocused || isPlaying) FontWeight.SemiBold else FontWeight.Normal,
+                            maxLines = 1,
+                            modifier = Modifier
+                                .weight(1f)
+                                .ifElse(isFocused, Modifier.basicMarquee()),
+                        )
+
+                        if (isFavorite) {
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Icon(
+                                imageVector = Icons.Default.Star,
+                                contentDescription = null,
+                                tint = if (isFocused) Color(0xFFD97706) else Color(0xFFFBBF24),
+                                modifier = Modifier.size(13.dp),
+                            )
+                        }
+                    }
                 },
                 supportingContent = {
                     Text(
                         text = nowEpgProgramme?.title ?: "无节目",
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
+                        color = if (isFocused) Color.Black.copy(alpha = 0.68f) else Color.White.copy(alpha = 0.66f),
                         modifier = Modifier.ifElse(isFocused, Modifier.basicMarquee()),
                     )
                 },
@@ -273,9 +345,11 @@ private fun ClassicChannelItem(
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomStart)
-                        .fillMaxWidth(nowEpgProgramme.progress())
+                        .fillMaxWidth(nowEpgProgramme.progress().coerceIn(0f, 1f))
                         .height(3.dp)
-                        .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.9f)),
+                        .background(
+                            if (isFocused) Color(0xFF0284C7) else Color(0xFF38BDF8)
+                        ),
                 )
             }
         }

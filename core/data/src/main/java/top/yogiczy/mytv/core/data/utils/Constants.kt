@@ -79,13 +79,22 @@ object Constants {
      */
     val GIT_RELEASE_LATEST_URL = mapOf(
         "stable" to "https://api.github.com/repos/5918vo/mytv-android/releases/latest",
-        "beta" to "https://api.github.com/repos/5918vo/mytv-android/releases/latest",
+        "beta" to "https://api.github.com/repos/5918vo/mytv-android/releases?per_page=10",
     )
 
     /**
-     * GitHub加速代理地址
+     * GitHub加速代理地址（主代理，兼容旧引用）
      */
     const val GITHUB_PROXY = "https://ghp.ci/"
+
+    /**
+     * GitHub多镜像加速代理列表（按优先级顺序尝试，失败后自动回退直连）
+     */
+    val GITHUB_PROXIES = listOf(
+        "https://ghp.ci/",
+        "https://gh-proxy.com/",
+        "https://mirror.ghproxy.com/",
+    )
 
     /**
      * HTTP请求重试次数

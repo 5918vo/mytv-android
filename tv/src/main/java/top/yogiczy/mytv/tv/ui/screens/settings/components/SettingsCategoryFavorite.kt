@@ -4,7 +4,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.focusRequester
 import androidx.lifecycle.viewmodel.compose.viewModel
-import androidx.tv.material3.Switch
 import top.yogiczy.mytv.tv.ui.screens.settings.SettingsViewModel
 
 @Composable
@@ -18,7 +17,7 @@ fun SettingsCategoryFavorite(
                 modifier = Modifier.focusRequester(it),
                 headlineContent = "收藏启用",
                 trailingContent = {
-                    Switch(settingsViewModel.iptvChannelFavoriteEnable, null)
+                    SettingsSwitch(settingsViewModel.iptvChannelFavoriteEnable)
                 },
                 onSelected = {
                     settingsViewModel.iptvChannelFavoriteEnable =
@@ -57,7 +56,7 @@ fun SettingsCategoryFavorite(
                 else
                     "在收藏列表可见情况下，将在收藏列表中循环换台",
                 trailingContent = {
-                    Switch(settingsViewModel.iptvChannelFavoriteChangeBoundaryJumpOut, null)
+                    SettingsSwitch(settingsViewModel.iptvChannelFavoriteChangeBoundaryJumpOut)
                 },
                 onSelected = {
                     settingsViewModel.iptvChannelFavoriteChangeBoundaryJumpOut =

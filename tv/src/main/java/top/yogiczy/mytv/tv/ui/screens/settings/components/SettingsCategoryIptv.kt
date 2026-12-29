@@ -14,7 +14,6 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
-import androidx.tv.material3.Switch
 import androidx.tv.material3.Text
 import kotlinx.collections.immutable.toPersistentList
 import kotlinx.coroutines.launch
@@ -48,7 +47,7 @@ fun SettingsCategoryIptv(
                 headlineContent = "数字选台",
                 supportingContent = "通过数字选择频道",
                 trailingContent = {
-                    Switch(settingsViewModel.iptvChannelNoSelectEnable, null)
+                    SettingsSwitch(settingsViewModel.iptvChannelNoSelectEnable)
                 },
                 onSelected = {
                     settingsViewModel.iptvChannelNoSelectEnable =
@@ -63,7 +62,7 @@ fun SettingsCategoryIptv(
                 supportingContent = if (settingsViewModel.iptvChannelChangeFlip) "方向键上：下一个频道；方向键下：上一个频道"
                 else "方向键上：上一个频道；方向键下：下一个频道",
                 trailingContent = {
-                    Switch(settingsViewModel.iptvChannelChangeFlip, null)
+                    SettingsSwitch(settingsViewModel.iptvChannelChangeFlip)
                 },
                 onSelected = {
                     settingsViewModel.iptvChannelChangeFlip =

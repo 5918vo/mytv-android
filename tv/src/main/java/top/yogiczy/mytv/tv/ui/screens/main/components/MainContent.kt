@@ -18,6 +18,7 @@ import top.yogiczy.mytv.core.data.entities.epg.EpgList.Companion.recentProgramme
 import top.yogiczy.mytv.core.data.entities.epg.EpgProgrammeReserveList
 import top.yogiczy.mytv.core.data.repositories.epg.EpgRepository
 import top.yogiczy.mytv.core.data.repositories.iptv.IptvRepository
+import top.yogiczy.mytv.core.data.repositories.vod.VodRepository
 import top.yogiczy.mytv.core.data.utils.ChannelUtil
 import top.yogiczy.mytv.tv.ui.material.PopupContent
 import top.yogiczy.mytv.tv.ui.material.Snackbar
@@ -139,11 +140,23 @@ fun MainContent(
         VideoPlayerScreen(
             state = videoPlayerState,
             showMetadataProvider = { settingsViewModel.debugShowVideoPlayerMetadata },
+            hasMultipleLinesProvider = { mainContentState.currentChannel.urlList.size > 1 },
+            onRetry = { mainContentState.reloadCurrentChannel() },
+            onSwitchLine = { mainContentState.switchToNextUrl() },
         )
 
-        Visible({ ChannelUtil.isHybridWebViewUrl(mainContentState.currentChannel.urlList[mainContentState.currentChannelUrlIdx]) }) {
+        Visible({
+            val currentUrl = mainContentState.currentChannel.urlList
+                .getOrNull(mainContentState.currentChannelUrlIdx)
+                .orEmpty()
+            currentUrl.isNotEmpty() && ChannelUtil.isHybridWebViewUrl(currentUrl)
+        }) {
             WebViewScreen(
-                urlProvider = { mainContentState.currentChannel.urlList[mainContentState.currentChannelUrlIdx] },
+                urlProvider = {
+                    mainContentState.currentChannel.urlList
+                        .getOrNull(mainContentState.currentChannelUrlIdx)
+                        .orEmpty()
+                },
                 onVideoResolutionChanged = { width, height ->
                     videoPlayerState.metadata = videoPlayerState.metadata.copy(
                         videoWidth = width,
@@ -193,6 +206,10 @@ fun MainContent(
             channelUrlIdxProvider = { mainContentState.currentChannelUrlIdx },
             channelNumberProvider = { filteredChannelGroupListProvider().channelIdx(mainContentState.currentChannel) + 1 },
             showChannelLogoProvider = { settingsViewModel.uiShowChannelLogo },
+            isFavoriteProvider = {
+                settingsViewModel.iptvChannelFavoriteEnable &&
+                    settingsViewModel.iptvChannelFavoriteList.contains(mainContentState.currentChannel.name)
+            },
             recentEpgProgrammeProvider = {
                 epgListProvider().recentProgramme(mainContentState.currentChannel)
             },
@@ -241,13 +258,20 @@ fun MainContent(
     ) {
         ChannelUrlScreen(
             channelProvider = { mainContentState.currentChannel },
-            currentUrlProvider = { mainContentState.currentChannel.urlList[mainContentState.currentChannelUrlIdx] },
+            currentUrlProvider = {
+                mainContentState.currentChannel.urlList
+                    .getOrNull(mainContentState.currentChannelUrlIdx)
+                    .orEmpty()
+            },
             onUrlSelected = {
                 mainContentState.isChannelUrlScreenVisible = false
-                mainContentState.changeCurrentChannel(
-                    mainContentState.currentChannel,
-                    mainContentState.currentChannel.urlList.indexOf(it),
-                )
+                val idx = mainContentState.currentChannel.urlList.indexOf(it)
+                if (idx >= 0) {
+                    mainContentState.changeCurrentChannel(
+                        mainContentState.currentChannel,
+                        idx,
+                    )
+                }
             },
             onClose = { mainContentState.isChannelUrlScreenVisible = false },
         )
@@ -316,6 +340,12 @@ fun MainContent(
                 (filteredChannelGroupListProvider().channelList.indexOf(mainContentState.currentChannel) + 1).toString()
             },
             showChannelLogoProvider = { settingsViewModel.uiShowChannelLogo },
+            isFavoriteProvider = {
+                settingsViewModel.iptvChannelFavoriteList.contains(mainContentState.currentChannel.name)
+            },
+            channelFavoriteEnabledProvider = { settingsViewModel.iptvChannelFavoriteEnable },
+            showMetadataProvider = { settingsViewModel.debugShowVideoPlayerMetadata },
+            forceAudioSoftDecodeProvider = { settingsViewModel.videoPlayerForceAudioSoftDecode },
             epgListProvider = epgListProvider,
             currentPlaybackEpgProgrammeProvider = { mainContentState.currentPlaybackEpgProgramme },
             videoPlayerMetadataProvider = { videoPlayerState.metadata },
@@ -326,6 +356,14 @@ fun MainContent(
             onShowVod = {
                 mainContentState.isQuickOpScreenVisible = false
                 onShowVod()
+            },
+            onToggleFavorite = {
+                mainContentState.favoriteChannelOrNot(mainContentState.currentChannel)
+            },
+            onReloadChannel = {
+                mainContentState.isQuickOpScreenVisible = false
+                mainContentState.reloadCurrentChannel()
+                Snackbar.show("正在重新加载当前频道")
             },
             onShowChannelUrl = {
                 mainContentState.isQuickOpScreenVisible = false
@@ -339,6 +377,22 @@ fun MainContent(
                 mainContentState.isQuickOpScreenVisible = false
                 mainContentState.isVideoPlayerDisplayModeScreenVisible = true
             },
+            onToggleMetadata = {
+                settingsViewModel.debugShowVideoPlayerMetadata =
+                    !settingsViewModel.debugShowVideoPlayerMetadata
+                Snackbar.show(
+                    if (settingsViewModel.debugShowVideoPlayerMetadata) "已开启视频信息浮层"
+                    else "已关闭视频信息浮层"
+                )
+            },
+            onToggleForceAudioSoftDecode = {
+                settingsViewModel.videoPlayerForceAudioSoftDecode =
+                    !settingsViewModel.videoPlayerForceAudioSoftDecode
+                Snackbar.show(
+                    if (settingsViewModel.videoPlayerForceAudioSoftDecode) "已开启音频软解（下次切台生效）"
+                    else "已关闭音频软解（下次切台生效）"
+                )
+            },
             onShowMoreSettings = {
                 mainContentState.isQuickOpScreenVisible = false
                 mainContentState.isSettingsScreenVisible = true
@@ -348,6 +402,7 @@ fun MainContent(
                 coroutineScope.launch {
                     IptvRepository(settingsViewModel.iptvSourceCurrent).clearCache()
                     EpgRepository(settingsViewModel.epgSourceCurrent).clearCache()
+                    runCatching { VodRepository.clearCache() }
                     Snackbar.show("缓存已清除，请重启应用")
                 }
             },
@@ -418,6 +473,7 @@ fun MainContent(
             },
             videoPlayerMetadataProvider = { videoPlayerState.metadata },
             channelFavoriteEnabledProvider = { settingsViewModel.iptvChannelFavoriteEnable },
+            channelFavoriteListProvider = { settingsViewModel.iptvChannelFavoriteList.toImmutableList() },
             channelFavoriteListVisibleProvider = { settingsViewModel.iptvChannelFavoriteListVisible },
             onChannelFavoriteListVisibleChange = {
                 settingsViewModel.iptvChannelFavoriteListVisible = it

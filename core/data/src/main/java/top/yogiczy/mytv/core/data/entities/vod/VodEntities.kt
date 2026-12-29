@@ -41,6 +41,14 @@ data class VodRule(
 )
 
 @Immutable
+data class VodLiveSource(
+    val name: String,
+    val url: String,
+    val epg: String = "",
+    val ua: String = "",
+)
+
+@Immutable
 data class VodConfig(
     val sourceUrl: String = "",
     val spider: String = "",
@@ -50,6 +58,7 @@ data class VodConfig(
     val flags: List<String> = emptyList(),
     val rules: List<VodRule> = emptyList(),
     val ads: List<String> = emptyList(),
+    val liveSources: List<VodLiveSource> = emptyList(),
     val skippedSpiderCount: Int = 0,
     val liveUrlCount: Int = 0,
 )
@@ -124,6 +133,14 @@ data class VodPageResult(
 )
 
 @Immutable
+data class VodSubtitle(
+    val url: String,
+    val name: String = "",
+    val lang: String = "",
+    val format: String = "",
+)
+
+@Immutable
 data class VodPlayResult(
     val url: String,
     val headers: Map<String, String> = emptyMap(),
@@ -131,6 +148,8 @@ data class VodPlayResult(
     val jx: Int = 0,
     val click: String = "",
     val extraUrls: List<Pair<String, String>> = emptyList(),
+    val subs: List<VodSubtitle> = emptyList(),
+    val extraUrlHeaders: Map<String, Map<String, String>> = emptyMap(),
 )
 
 @Serializable

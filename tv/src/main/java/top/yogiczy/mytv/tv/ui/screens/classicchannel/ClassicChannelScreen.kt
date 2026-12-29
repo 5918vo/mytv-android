@@ -3,6 +3,7 @@ package top.yogiczy.mytv.tv.ui.screens.classicchannel
 import androidx.compose.animation.core.animateIntAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -15,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -29,6 +31,8 @@ import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.tooling.preview.Preview
@@ -36,6 +40,8 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
+import kotlinx.collections.immutable.ImmutableList
+import kotlinx.collections.immutable.persistentListOf
 import top.yogiczy.mytv.core.data.entities.channel.Channel
 import top.yogiczy.mytv.core.data.entities.channel.ChannelGroup
 import top.yogiczy.mytv.core.data.entities.channel.ChannelGroupList
@@ -58,7 +64,15 @@ import top.yogiczy.mytv.tv.ui.screens.components.rememberScreenAutoCloseState
 import top.yogiczy.mytv.tv.ui.screens.videoplayer.player.VideoPlayer
 import top.yogiczy.mytv.tv.ui.theme.MyTVTheme
 import top.yogiczy.mytv.tv.ui.tooling.PreviewWithLayoutGrids
+import top.yogiczy.mytv.tv.ui.utils.LiquidGlass
 import kotlin.math.max
+
+private val ClassicInfoCardBrush = Brush.verticalGradient(
+    colors = listOf(
+        Color(0xE8131D31),
+        Color(0xEE0B1222),
+    )
+)
 
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
@@ -81,6 +95,7 @@ fun ClassicChannelScreen(
     currentPlaybackEpgProgrammeProvider: () -> EpgProgramme? = { null },
     videoPlayerMetadataProvider: () -> VideoPlayer.Metadata = { VideoPlayer.Metadata() },
     channelFavoriteEnabledProvider: () -> Boolean = { false },
+    channelFavoriteListProvider: () -> ImmutableList<String> = { persistentListOf() },
     channelFavoriteListVisibleProvider: () -> Boolean = { false },
     onChannelFavoriteListVisibleChange: (Boolean) -> Unit = {},
     onClose: () -> Unit = {},
@@ -94,7 +109,9 @@ fun ClassicChannelScreen(
             if (channelFavoriteListVisible)
                 ClassicPanelScreenFavoriteChannelGroup
             else
-                channelGroupList[max(0, channelGroupList.channelGroupIdx(currentChannelProvider()))]
+                channelGroupList.getOrElse(max(0, channelGroupList.channelGroupIdx(currentChannelProvider()))) {
+                    ChannelGroup()
+                }
         )
     }
     var focusedChannel by remember { mutableStateOf(currentChannelProvider()) }
@@ -161,6 +178,9 @@ fun ClassicChannelScreen(
                 },
                 epgListProvider = epgListProvider,
                 initialChannelProvider = currentChannelProvider,
+                currentChannelProvider = currentChannelProvider,
+                channelFavoriteEnabledProvider = channelFavoriteEnabledProvider,
+                channelFavoriteListProvider = channelFavoriteListProvider,
                 onChannelSelected = onChannelSelected,
                 onChannelFavoriteToggle = onChannelFavoriteToggle,
                 onChannelFocused = { channel -> focusedChannel = channel },
@@ -173,7 +193,7 @@ fun ClassicChannelScreen(
             Visible({ epgListVisible }) {
                 ClassicEpgItemList(
                     modifier = Modifier
-                        .onFocusChanged { epgListIsFocused = it.hasFocus || it.hasFocus },
+                        .onFocusChanged { epgListIsFocused = it.isFocused || it.hasFocus },
                     programmeListModifier = Modifier
                         .width(if (epgListIsFocused) 340.dp else 268.dp),
                     epgProvider = { epgListProvider().match(focusedChannel) },
@@ -192,8 +212,8 @@ fun ClassicChannelScreen(
             Visible({ !epgListVisible }) {
                 ClassicPanelScreenShowEpgTip(
                     modifier = Modifier
-                        .background(MaterialTheme.colorScheme.surface.copy(0.7f))
-                        .padding(horizontal = 4.dp)
+                        .background(Color(0xD60C1527))
+                        .padding(horizontal = 6.dp)
                         .focusable(),
                     onTap = { epgListVisible = true },
                 )
@@ -210,17 +230,17 @@ fun ClassicChannelScreen(
     )
 
     Visible({ !epgListVisible }) {
+        val infoShape = remember { RoundedCornerShape(18.dp) }
         Box(Modifier.fillMaxSize()) {
             ChannelInfo(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .fillMaxWidth(0.5f)
                     .padding(24.dp)
-                    .background(
-                        MaterialTheme.colorScheme.surface.copy(0.8f),
-                        MaterialTheme.shapes.medium,
-                    )
-                    .padding(horizontal = 20.dp, vertical = 10.dp),
+                    .clip(infoShape)
+                    .background(brush = ClassicInfoCardBrush, shape = infoShape)
+                    .border(border = LiquidGlass.borderStroke(width = 1.dp), shape = infoShape)
+                    .padding(horizontal = 20.dp, vertical = 14.dp),
                 channelProvider = currentChannelProvider,
                 channelUrlIdxProvider = currentChannelUrlIdxProvider,
                 recentEpgProgrammeProvider = {
@@ -229,6 +249,10 @@ fun ClassicChannelScreen(
                 isInTimeShiftProvider = isInTimeShiftProvider,
                 currentPlaybackEpgProgrammeProvider = currentPlaybackEpgProgrammeProvider,
                 videoPlayerMetadataProvider = videoPlayerMetadataProvider,
+                isFavoriteProvider = {
+                    channelFavoriteEnabledProvider() &&
+                        channelFavoriteListProvider().contains(currentChannelProvider().name)
+                },
                 dense = true,
             )
         }
@@ -241,6 +265,8 @@ private fun ClassicChannelScreenWrapper(
     onClose: () -> Unit = {},
     content: @Composable () -> Unit = {},
 ) {
+    val panelShape = remember { RoundedCornerShape(20.dp) }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -250,7 +276,8 @@ private fun ClassicChannelScreenWrapper(
             modifier = modifier
                 .pointerInput(Unit) { detectTapGestures(onTap = { }) }
                 .padding(24.dp)
-                .clip(MaterialTheme.shapes.medium),
+                .clip(panelShape)
+                .border(border = LiquidGlass.borderStroke(width = 1.dp), shape = panelShape),
         ) {
             content()
         }
@@ -269,15 +296,19 @@ private fun ClassicPanelScreenShowEpgTip(
                 detectTapGestures(onTap = { onTap() })
             },
         verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally
+        horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         "向右查看节目单".map {
-            Text(text = it.toString(), style = MaterialTheme.typography.labelSmall)
+            Text(
+                text = it.toString(),
+                style = MaterialTheme.typography.labelSmall,
+                color = Color.White.copy(alpha = 0.65f),
+            )
         }
     }
 }
 
-val ClassicPanelScreenFavoriteChannelGroup = ChannelGroup(name = "我的收藏")
+val ClassicPanelScreenFavoriteChannelGroup = ChannelGroup(name = "★ 我的收藏")
 
 @Preview(device = "id:Android TV (720p)")
 @Composable

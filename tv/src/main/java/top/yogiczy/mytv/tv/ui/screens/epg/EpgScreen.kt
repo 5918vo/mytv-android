@@ -8,9 +8,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import kotlinx.collections.immutable.toPersistentList
 import top.yogiczy.mytv.core.data.entities.channel.Channel
@@ -43,10 +47,18 @@ fun EpgScreen(
 ) {
     val screenAutoCloseState = rememberScreenAutoCloseState(onTimeout = onClose)
 
-    val dateFormat = SimpleDateFormat("E MM-dd", Locale.getDefault())
+    val dateFormat = remember { SimpleDateFormat("E MM-dd", Locale.getDefault()) }
     val epg = epgProvider()
-    val programDayGroup = epg.programmeList.groupBy { dateFormat.format(it.startAt) }
-    var currentDay by remember { mutableStateOf(dateFormat.format(System.currentTimeMillis())) }
+    val programDayGroup = remember(epg) {
+        epg.programmeList.groupBy { dateFormat.format(it.startAt) }
+    }
+    val todayKey = remember { dateFormat.format(System.currentTimeMillis()) }
+    var currentDay by remember(programDayGroup) {
+        mutableStateOf(
+            if (programDayGroup.containsKey(todayKey) || programDayGroup.isEmpty()) todayKey
+            else programDayGroup.keys.first()
+        )
+    }
 
     Drawer(
         modifier = modifier
@@ -54,11 +66,29 @@ fun EpgScreen(
             .focusOnLaunched(),
         onDismissRequest = onClose,
         position = DrawerPosition.Start,
-        header = { Text("节目单") },
+        header = {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "节目单",
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color.White,
+                )
+                if (epg.channel.isNotBlank()) {
+                    Text(
+                        text = epg.channel,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = Color.White.copy(alpha = 0.65f),
+                    )
+                }
+            }
+        },
     ) {
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             EpgProgrammeItemList(
-                modifier = Modifier.width(340.dp),
+                modifier = Modifier.width(364.dp),
                 epgProgrammeListProvider = {
                     EpgProgrammeList(programDayGroup.getOrElse(currentDay) { listOf(EpgProgramme.EMPTY) })
                 },
@@ -72,7 +102,7 @@ fun EpgScreen(
 
             if (programDayGroup.size > 1) {
                 EpgDayItemList(
-                    modifier = Modifier.width(80.dp),
+                    modifier = Modifier.width(88.dp),
                     dayListProvider = { programDayGroup.keys.toPersistentList() },
                     currentDayProvider = { currentDay },
                     onDaySelected = { currentDay = it },

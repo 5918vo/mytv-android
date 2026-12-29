@@ -1,30 +1,52 @@
 package top.yogiczy.mytv.core.data.repositories.git.parser
 
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import top.yogiczy.mytv.core.data.entities.git.GitRelease
 
 /**
- * github发行版解析
+ * github发行版解析（同时支持 `/releases/latest` 单对象与 `/releases?per_page=10` 列表）
  */
 class GithubGitReleaseParser : GitReleaseParser {
+    private val jsonParser = Json {
+        ignoreUnknownKeys = true
+        isLenient = true
+    }
+
     override fun isSupport(url: String): Boolean {
         return url.contains("github.com")
     }
 
     override suspend fun parse(data: String): GitRelease {
-        val json = Json.parseToJsonElement(data).jsonObject
-        val rawTag = json["tag_name"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+        val root = jsonParser.parseToJsonElement(data)
+        val releaseObj = when (root) {
+            is JsonObject -> root
+            is JsonArray -> {
+                val releases = root.mapNotNull { it as? JsonObject }
+                    .filterNot { it["draft"]?.jsonPrimitive?.booleanOrNull == true }
+                releases.firstOrNull { rel ->
+                    rel["assets"]?.jsonArray.orEmpty().any { asset ->
+                        (asset as? JsonObject)?.get("name")?.jsonPrimitive?.contentOrNull
+                            ?.endsWith(".apk", ignoreCase = true) == true
+                    }
+                } ?: releases.firstOrNull()
+                    ?: throw IllegalStateException("当前仓库暂无已发布的在线更新版本")
+            }
+            else -> throw IllegalStateException("发行版数据格式无效")
+        }
+
+        val rawTag = releaseObj["tag_name"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
         val version = rawTag.replace(Regex("^[^0-9]+"), "")
         if (version.isEmpty()) {
             throw IllegalStateException("发行版版本号无效：$rawTag")
         }
 
-        val assets = json["assets"]?.jsonArray.orEmpty().mapNotNull { it as? JsonObject }
+        val assets = releaseObj["assets"]?.jsonArray.orEmpty().mapNotNull { it as? JsonObject }
         val apkAssets = assets.filter {
             it["name"]?.jsonPrimitive?.contentOrNull?.endsWith(".apk", ignoreCase = true) == true
         }
@@ -42,7 +64,7 @@ class GithubGitReleaseParser : GitReleaseParser {
         return GitRelease(
             version = version,
             downloadUrl = downloadUrl,
-            description = json["body"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+            description = releaseObj["body"]?.jsonPrimitive?.contentOrNull.orEmpty(),
         )
     }
 }

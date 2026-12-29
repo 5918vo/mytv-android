@@ -1,6 +1,7 @@
 package top.yogiczy.mytv.tv
 
 import android.os.Bundle
+import android.view.KeyEvent
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -46,7 +47,18 @@ class MainActivity : ComponentActivity() {
             }
         }
 
+        HttpServer.remoteKeyDispatcher = { keyCode ->
+            runOnUiThread {
+                dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, keyCode))
+                dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, keyCode))
+            }
+        }
         HttpServer.start(applicationContext)
         TvboxProxyServer.start()
+    }
+
+    override fun onDestroy() {
+        HttpServer.remoteKeyDispatcher = null
+        super.onDestroy()
     }
 }

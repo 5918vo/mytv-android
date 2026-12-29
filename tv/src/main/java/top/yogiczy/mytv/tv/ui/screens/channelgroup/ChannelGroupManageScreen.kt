@@ -1,6 +1,5 @@
 package top.yogiczy.mytv.tv.ui.screens.channelgroup
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
@@ -11,6 +10,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.runtime.Composable
@@ -21,6 +21,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
@@ -37,8 +38,8 @@ import top.yogiczy.mytv.core.data.entities.channel.ChannelGroupList
 import top.yogiczy.mytv.tv.ui.material.Drawer
 import top.yogiczy.mytv.tv.ui.material.DrawerPosition
 import top.yogiczy.mytv.tv.ui.theme.MyTVTheme
-import top.yogiczy.mytv.tv.ui.theme.colors
 import top.yogiczy.mytv.tv.ui.tooling.PreviewWithLayoutGrids
+import top.yogiczy.mytv.tv.ui.utils.LiquidGlass
 import top.yogiczy.mytv.tv.ui.utils.focusOnLaunchedSaveable
 import top.yogiczy.mytv.tv.ui.utils.handleKeyEvents
 import top.yogiczy.mytv.tv.ui.utils.ifElse
@@ -62,8 +63,8 @@ fun ChannelGroupManageScreen(
             modifier = modifier,
             columns = GridCells.Fixed(6),
             contentPadding = PaddingValues(4.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             itemsIndexed(channelGroupList) { index, group ->
                 ChannelGroupManageItem(
@@ -101,6 +102,7 @@ private fun ChannelGroupManageItem(
     val isHidden = isHiddenProvider()
 
     var isFocused by remember { mutableStateOf(false) }
+    val itemShape = remember { RoundedCornerShape(14.dp) }
 
     Card(
         onClick = {},
@@ -109,20 +111,32 @@ private fun ChannelGroupManageItem(
                 isFocused = it.isFocused || it.hasFocus
             }
             .handleKeyEvents(onSelect = onToggleHidden),
+        shape = CardDefaults.shape(shape = itemShape),
         colors = CardDefaults.colors(
-            containerColor = MaterialTheme.colors.surfaceContainerHigh,
-            focusedContainerColor = MaterialTheme.colorScheme.onSurface,
+            containerColor = if (isHidden) {
+                Color.White.copy(alpha = 0.04f)
+            } else {
+                Color.White.copy(alpha = 0.09f)
+            },
+            contentColor = if (isHidden) Color.White.copy(alpha = 0.50f) else Color.White,
+            focusedContainerColor = Color.White.copy(alpha = 0.94f),
+            focusedContentColor = Color.Black,
         ),
         border = CardDefaults.border(
+            border = Border(
+                border = LiquidGlass.borderStroke(width = 1.dp, selected = !isHidden),
+                shape = itemShape,
+            ),
             focusedBorder = Border(
-                border = BorderStroke(width = 1.dp, color = MaterialTheme.colorScheme.onSurface),
+                border = LiquidGlass.borderStroke(width = 1.5.dp, focused = true),
+                shape = itemShape,
             ),
         ),
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(vertical = 6.dp, horizontal = 4.dp),
+                .padding(vertical = 8.dp, horizontal = 8.dp),
             horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -132,8 +146,8 @@ private fun ChannelGroupManageItem(
                 textAlign = TextAlign.Center,
                 maxLines = 1,
                 modifier = Modifier
-                    .padding(end = 8.dp)
-                    .fillMaxWidth(0.8f)
+                    .padding(end = if (isHidden) 6.dp else 0.dp)
+                    .fillMaxWidth(if (isHidden) 0.8f else 1f)
                     .ifElse(isFocused, Modifier.basicMarquee()),
             )
 
@@ -141,7 +155,7 @@ private fun ChannelGroupManageItem(
                 Icon(
                     Icons.Default.VisibilityOff,
                     contentDescription = null,
-                    modifier = Modifier.size(MaterialTheme.typography.bodyMedium.fontSize.value.dp),
+                    modifier = Modifier.size(16.dp),
                 )
             }
         }

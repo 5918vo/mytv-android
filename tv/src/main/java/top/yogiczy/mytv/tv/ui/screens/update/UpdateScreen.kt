@@ -112,6 +112,7 @@ fun UpdateScreen(
                 .captureBackKey { updateViewModel.visible = false }
                 .pointerInput(Unit) { detectTapGestures { } },
             onDismissRequest = { updateViewModel.visible = false },
+            currentVersion = packageInfo.versionName ?: "0.0.0",
             releaseProvider = { updateViewModel.latestRelease },
             isUpdateAvailableProvider = { updateViewModel.isUpdateAvailable },
             onUpdateAndInstall = {

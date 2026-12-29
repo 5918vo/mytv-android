@@ -93,10 +93,14 @@ class UpdateViewModel : ViewModel() {
         }
 
         val candidates = buildList {
-            if (rawUrl.startsWith("https://github.com/", ignoreCase = true) &&
-                Constants.GITHUB_PROXY.isNotBlank()
-            ) {
-                add(Constants.GITHUB_PROXY + rawUrl)
+            if (rawUrl.startsWith("https://github.com/", ignoreCase = true)) {
+                Constants.GITHUB_PROXIES
+                    .map { it.trim() }
+                    .filter { it.isNotEmpty() }
+                    .forEach { proxy ->
+                        val normalized = if (proxy.endsWith("/")) proxy else "$proxy/"
+                        add(normalized + rawUrl)
+                    }
             }
             add(rawUrl)
         }.distinct()
@@ -133,8 +137,13 @@ class UpdateViewModel : ViewModel() {
                     log.e("下载更新失败 ($url)", ex)
                     lastError = ex
                     if (idx < candidates.lastIndex) {
+                        val nextMsg = if (idx == candidates.lastIndex - 1) {
+                            "镜像通道失败，正在直连下载…"
+                        } else {
+                            "镜像通道 ${idx + 1} 失败，正在切换备用镜像…"
+                        }
                         Snackbar.show(
-                            "代理通道失败，正在直连下载…",
+                            nextMsg,
                             leadingLoading = true,
                             duration = 10_000,
                             id = "downloadProcess",

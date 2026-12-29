@@ -15,15 +15,19 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import androidx.tv.material3.Border
 import androidx.tv.material3.ListItem
+import androidx.tv.material3.ListItemDefaults
 import androidx.tv.material3.Text
 import top.yogiczy.mytv.core.data.entities.iptvsource.IptvSource
 import top.yogiczy.mytv.core.data.entities.iptvsource.IptvSourceList
@@ -36,6 +40,7 @@ import top.yogiczy.mytv.tv.ui.screens.iptvsource.components.IptvSourceItem
 import top.yogiczy.mytv.tv.ui.screens.settings.components.SettingsCategoryPush
 import top.yogiczy.mytv.tv.ui.theme.MyTVTheme
 import top.yogiczy.mytv.tv.ui.tooling.PreviewWithLayoutGrids
+import top.yogiczy.mytv.tv.ui.utils.LiquidGlass
 import top.yogiczy.mytv.tv.ui.utils.captureBackKey
 import top.yogiczy.mytv.tv.ui.utils.focusOnLaunched
 import top.yogiczy.mytv.tv.ui.utils.focusOnLaunchedSaveable
@@ -94,6 +99,7 @@ fun IptvSourceScreen(
                 val popupManager = LocalPopupManager.current
                 val focusRequester = remember { FocusRequester() }
                 var isFocused by remember { mutableStateOf(false) }
+                val addShape = remember { RoundedCornerShape(14.dp) }
 
                 ListItem(
                     modifier = Modifier
@@ -107,6 +113,23 @@ fun IptvSourceScreen(
                                 showPush = true
                             },
                         ),
+                    shape = ListItemDefaults.shape(shape = addShape),
+                    colors = ListItemDefaults.colors(
+                        containerColor = Color.White.copy(alpha = 0.08f),
+                        contentColor = Color.White,
+                        focusedContainerColor = Color.White.copy(alpha = 0.94f),
+                        focusedContentColor = Color.Black,
+                    ),
+                    border = ListItemDefaults.border(
+                        border = Border(
+                            border = LiquidGlass.borderStroke(width = 1.dp),
+                            shape = addShape,
+                        ),
+                        focusedBorder = Border(
+                            border = LiquidGlass.borderStroke(width = 1.5.dp, focused = true),
+                            shape = addShape,
+                        ),
+                    ),
                     selected = false,
                     onClick = {},
                     headlineContent = {

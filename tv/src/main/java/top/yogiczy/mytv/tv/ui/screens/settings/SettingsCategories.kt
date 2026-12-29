@@ -10,6 +10,7 @@ import androidx.compose.material.icons.filled.Http
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SmartDisplay
 import androidx.compose.material.icons.filled.Star
@@ -21,6 +22,7 @@ enum class SettingsCategories(
     val title: String
 ) {
     MORE(Icons.Default.CloudUpload, "推送"),
+    VOD(Icons.Default.Movie, "点播"),
     IPTV(Icons.Default.LiveTv, "直播源"),
     EPG(Icons.Default.Menu, "节目单"),
     VIDEO_PLAYER(Icons.Default.SmartDisplay, "播放器"),

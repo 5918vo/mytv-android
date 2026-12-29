@@ -12,10 +12,20 @@ import top.yogiczy.mytv.core.data.entities.epgsource.EpgSource
 import top.yogiczy.mytv.core.data.entities.epgsource.EpgSourceList
 import top.yogiczy.mytv.core.data.entities.iptvsource.IptvSource
 import top.yogiczy.mytv.core.data.entities.iptvsource.IptvSourceList
+import top.yogiczy.mytv.core.data.entities.vod.VodFavoriteItem
+import top.yogiczy.mytv.core.data.entities.vod.VodHistoryItem
 import top.yogiczy.mytv.tv.ui.screens.videoplayer.VideoPlayerDisplayMode
 import top.yogiczy.mytv.tv.ui.utils.Configs
 
 class SettingsViewModel : ViewModel() {
+    private var _appStartupMode by mutableStateOf(Configs.appStartupMode)
+    var appStartupMode: Configs.AppStartupMode
+        get() = _appStartupMode
+        set(value) {
+            _appStartupMode = value
+            Configs.appStartupMode = value
+        }
+
     private var _appBootLaunch by mutableStateOf(Configs.appBootLaunch)
     var appBootLaunch: Boolean
         get() = _appBootLaunch
@@ -62,6 +72,87 @@ class SettingsViewModel : ViewModel() {
         set(value) {
             _debugShowLayoutGrids = value
             Configs.debugShowLayoutGrids = value
+        }
+
+    private var _vodSourceUrl by mutableStateOf(Configs.vodSourceUrl)
+    var vodSourceUrl: String
+        get() = _vodSourceUrl
+        set(value) {
+            _vodSourceUrl = value
+            Configs.vodSourceUrl = value
+        }
+
+    private var _vodSourceList by mutableStateOf(Configs.vodSourceList)
+    var vodSourceList: List<String>
+        get() = _vodSourceList
+        set(value) {
+            _vodSourceList = value
+            Configs.vodSourceList = value
+        }
+
+    private var _vodAutoPlayNext by mutableStateOf(Configs.vodAutoPlayNext)
+    var vodAutoPlayNext: Boolean
+        get() = _vodAutoPlayNext
+        set(value) {
+            _vodAutoPlayNext = value
+            Configs.vodAutoPlayNext = value
+        }
+
+    private var _vodContinueWatchingShow by mutableStateOf(Configs.vodContinueWatchingShow)
+    var vodContinueWatchingShow: Boolean
+        get() = _vodContinueWatchingShow
+        set(value) {
+            _vodContinueWatchingShow = value
+            Configs.vodContinueWatchingShow = value
+        }
+
+    private var _vodSkipIntroSec by mutableIntStateOf(Configs.vodSkipIntroSec)
+    var vodSkipIntroSec: Int
+        get() = _vodSkipIntroSec
+        set(value) {
+            _vodSkipIntroSec = value
+            Configs.vodSkipIntroSec = value
+        }
+
+    private var _vodSkipOutroSec by mutableIntStateOf(Configs.vodSkipOutroSec)
+    var vodSkipOutroSec: Int
+        get() = _vodSkipOutroSec
+        set(value) {
+            _vodSkipOutroSec = value
+            Configs.vodSkipOutroSec = value
+        }
+
+    private var _vodHistoryList by mutableStateOf(Configs.vodHistoryList)
+    var vodHistoryList: List<VodHistoryItem>
+        get() = _vodHistoryList
+        set(value) {
+            _vodHistoryList = value
+            Configs.vodHistoryList = value
+        }
+
+    private var _vodFavoriteList by mutableStateOf(Configs.vodFavoriteList)
+    var vodFavoriteList: List<VodFavoriteItem>
+        get() = _vodFavoriteList
+        set(value) {
+            _vodFavoriteList = value
+            Configs.vodFavoriteList = value
+        }
+
+    private var _vodSearchHistory by mutableStateOf(Configs.vodSearchHistory)
+    val vodSearchHistory: List<String>
+        get() = _vodSearchHistory
+
+    fun clearVodSearchHistory() {
+        Configs.clearVodSearchHistory()
+        _vodSearchHistory = emptyList()
+    }
+
+    private var _networkDohEnable by mutableStateOf(Configs.networkDohEnable)
+    var networkDohEnable: Boolean
+        get() = _networkDohEnable
+        set(value) {
+            _networkDohEnable = value
+            Configs.networkDohEnable = value
         }
 
     private var _iptvLastChannelIdx by mutableIntStateOf(Configs.iptvLastChannelIdx)
@@ -362,12 +453,23 @@ class SettingsViewModel : ViewModel() {
     }
 
     fun refresh() {
+        _appStartupMode = Configs.appStartupMode
         _appBootLaunch = Configs.appBootLaunch
         _appLastLatestVersion = Configs.appLastLatestVersion
         _appAgreementAgreed = Configs.appAgreementAgreed
         _debugShowFps = Configs.debugShowFps
         _debugShowVideoPlayerMetadata = Configs.debugShowVideoPlayerMetadata
         _debugShowLayoutGrids = Configs.debugShowLayoutGrids
+        _vodSourceUrl = Configs.vodSourceUrl
+        _vodSourceList = Configs.vodSourceList
+        _vodAutoPlayNext = Configs.vodAutoPlayNext
+        _vodContinueWatchingShow = Configs.vodContinueWatchingShow
+        _vodSkipIntroSec = Configs.vodSkipIntroSec
+        _vodSkipOutroSec = Configs.vodSkipOutroSec
+        _vodHistoryList = Configs.vodHistoryList
+        _vodFavoriteList = Configs.vodFavoriteList
+        _vodSearchHistory = Configs.vodSearchHistory
+        _networkDohEnable = Configs.networkDohEnable
         _iptvLastChannelIdx = Configs.iptvLastChannelIdx
         _iptvChannelChangeFlip = Configs.iptvChannelChangeFlip
         _iptvSourceCacheTime = Configs.iptvSourceCacheTime

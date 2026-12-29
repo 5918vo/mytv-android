@@ -3,6 +3,7 @@ package top.yogiczy.mytv.tv.ui.screens.epgsource.components
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -10,13 +11,18 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import androidx.tv.material3.Border
 import androidx.tv.material3.ListItem
+import androidx.tv.material3.ListItemDefaults
 import androidx.tv.material3.RadioButton
+import androidx.tv.material3.RadioButtonDefaults
 import androidx.tv.material3.Text
 import top.yogiczy.mytv.core.data.entities.epgsource.EpgSource
 import top.yogiczy.mytv.tv.ui.theme.MyTVTheme
+import top.yogiczy.mytv.tv.ui.utils.LiquidGlass
 import top.yogiczy.mytv.tv.ui.utils.focusOnLaunchedSaveable
 import top.yogiczy.mytv.tv.ui.utils.handleKeyEvents
 import top.yogiczy.mytv.tv.ui.utils.ifElse
@@ -33,6 +39,7 @@ fun EpgSourceItem(
     val isSelected = isSelectedProvider()
 
     var isFocused by remember { mutableStateOf(false) }
+    val itemShape = remember { RoundedCornerShape(14.dp) }
 
     ListItem(
         modifier = modifier
@@ -42,17 +49,42 @@ fun EpgSourceItem(
                 onSelect = onSelected,
                 onLongSelect = onDeleted,
             ),
+        shape = ListItemDefaults.shape(shape = itemShape),
+        colors = ListItemDefaults.colors(
+            containerColor = if (isSelected) Color.White.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.08f),
+            contentColor = Color.White,
+            focusedContainerColor = Color.White.copy(alpha = 0.94f),
+            focusedContentColor = Color.Black,
+        ),
+        border = ListItemDefaults.border(
+            border = Border(
+                border = LiquidGlass.borderStroke(width = 1.dp, selected = isSelected),
+                shape = itemShape,
+            ),
+            focusedBorder = Border(
+                border = LiquidGlass.borderStroke(width = 1.5.dp, focused = true),
+                shape = itemShape,
+            ),
+        ),
         selected = false,
         onClick = {},
         headlineContent = { Text(epgSource.name) },
         supportingContent = {
             Text(
-                epgSource.url,
+                text = epgSource.url,
                 maxLines = if (isFocused) Int.MAX_VALUE else 1,
+                color = if (isFocused) Color.Black.copy(alpha = 0.72f) else Color.White.copy(alpha = 0.68f),
             )
         },
         trailingContent = {
-            RadioButton(selected = isSelected, onClick = onSelected)
+            RadioButton(
+                selected = isSelected,
+                onClick = onSelected,
+                colors = RadioButtonDefaults.colors(
+                    selectedColor = if (isFocused) Color(0xFF0A84FF) else Color(0xFF38BDF8),
+                    unselectedColor = if (isFocused) Color.Black.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.55f),
+                ),
+            )
         },
     )
 }

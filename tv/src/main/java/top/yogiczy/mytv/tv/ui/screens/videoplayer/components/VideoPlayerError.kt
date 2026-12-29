@@ -1,52 +1,183 @@
 package top.yogiczy.mytv.tv.ui.screens.videoplayer.components
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
-import androidx.tv.material3.LocalContentColor
+import androidx.tv.material3.Border
+import androidx.tv.material3.Button
+import androidx.tv.material3.ButtonDefaults
+import androidx.tv.material3.Icon
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import top.yogiczy.mytv.tv.ui.theme.MyTVTheme
+import top.yogiczy.mytv.tv.ui.utils.LiquidGlass
+import top.yogiczy.mytv.tv.ui.utils.focusOnLaunched
+import top.yogiczy.mytv.tv.ui.utils.handleKeyEvents
+
+private val ErrorCardBrush = Brush.verticalGradient(
+    colors = listOf(
+        Color(0xF0152036),
+        Color(0xF20D1526),
+        Color(0xF5090F1D),
+    )
+)
 
 @Composable
 fun VideoPlayerError(
     modifier: Modifier = Modifier,
     errorProvider: () -> String? = { null },
+    hasMultipleLinesProvider: () -> Boolean = { false },
+    onRetry: () -> Unit = {},
+    onSwitchLine: () -> Unit = {},
 ) {
     val error = errorProvider() ?: return
+    val cardShape = remember { RoundedCornerShape(22.dp) }
+    val desc = remember(error) { getErrorCodeDesc(error) }
 
     Column(
         modifier = modifier
-            .background(
-                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.8f),
-                shape = MaterialTheme.shapes.medium,
+            .widthIn(min = 340.dp, max = 520.dp)
+            .clip(cardShape)
+            .background(brush = ErrorCardBrush, shape = cardShape)
+            .border(
+                border = LiquidGlass.borderStroke(width = 1.dp, selected = false),
+                shape = cardShape,
             )
-            .padding(horizontal = 20.dp, vertical = 10.dp),
+            .padding(horizontal = 28.dp, vertical = 22.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Text(
-            text = "播放失败",
-            style = MaterialTheme.typography.titleLarge,
-            color = MaterialTheme.colorScheme.error,
-        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .background(Color(0x33EF4444)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Default.ErrorOutline,
+                    contentDescription = null,
+                    tint = Color(0xFFF87171),
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+            Text(
+                text = "播放失败",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = Color(0xFFFCA5A5),
+            )
+        }
+
+        if (desc != null) {
+            Text(
+                text = desc,
+                style = MaterialTheme.typography.bodyMedium,
+                color = Color.White.copy(alpha = 0.88f),
+                textAlign = TextAlign.Center,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
 
         Text(
             text = error,
-            style = MaterialTheme.typography.bodyMedium,
-            color = LocalContentColor.current.copy(alpha = 0.8f),
+            style = MaterialTheme.typography.labelMedium,
+            color = Color.White.copy(alpha = 0.55f),
+            textAlign = TextAlign.Center,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
         )
 
-        getErrorCodeDesc(error)?.let { nnDesc ->
-            Text(
-                text = nnDesc,
-                style = MaterialTheme.typography.bodyMedium,
-                color = LocalContentColor.current.copy(alpha = 0.8f),
-            )
+        Spacer(modifier = Modifier.height(6.dp))
+
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Button(
+                modifier = Modifier
+                    .focusOnLaunched()
+                    .handleKeyEvents(onSelect = onRetry),
+                onClick = {},
+                shape = ButtonDefaults.shape(shape = RoundedCornerShape(50)),
+                colors = ButtonDefaults.colors(
+                    containerColor = Color.White.copy(alpha = 0.22f),
+                    contentColor = Color.White,
+                    focusedContainerColor = Color.White.copy(alpha = 0.95f),
+                    focusedContentColor = Color.Black,
+                ),
+                scale = ButtonDefaults.scale(focusedScale = 1.05f),
+                border = ButtonDefaults.border(
+                    border = Border(LiquidGlass.borderStroke(width = 1.dp, selected = true)),
+                    focusedBorder = Border(LiquidGlass.borderStroke(width = 1.5.dp, focused = true)),
+                ),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Text("重试", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Medium)
+                }
+            }
+
+            if (hasMultipleLinesProvider()) {
+                Button(
+                    modifier = Modifier.handleKeyEvents(onSelect = onSwitchLine),
+                    onClick = {},
+                    shape = ButtonDefaults.shape(shape = RoundedCornerShape(50)),
+                    colors = ButtonDefaults.colors(
+                        containerColor = Color.White.copy(alpha = 0.12f),
+                        contentColor = Color.White,
+                        focusedContainerColor = Color.White.copy(alpha = 0.95f),
+                        focusedContentColor = Color.Black,
+                    ),
+                    scale = ButtonDefaults.scale(focusedScale = 1.05f),
+                    border = ButtonDefaults.border(
+                        border = Border(LiquidGlass.borderStroke(width = 1.dp)),
+                        focusedBorder = Border(LiquidGlass.borderStroke(width = 1.5.dp, focused = true)),
+                    ),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(Icons.Default.SwapHoriz, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Text("切换线路", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Medium)
+                    }
+                }
+            }
         }
     }
 }
@@ -94,7 +225,8 @@ private fun getErrorCodeDesc(error: String): String? {
 private fun VideoPlayerErrorPreview() {
     MyTVTheme {
         VideoPlayerError(
-            errorProvider = { "ERROR_CODE_IO_NETWORK_CONNECTION_FAILED(2001)" }
+            errorProvider = { "ERROR_CODE_IO_NETWORK_CONNECTION_FAILED(2001)" },
+            hasMultipleLinesProvider = { true },
         )
     }
 }

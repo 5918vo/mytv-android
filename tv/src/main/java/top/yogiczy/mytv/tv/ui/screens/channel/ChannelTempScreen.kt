@@ -4,13 +4,15 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.dp
 import top.yogiczy.mytv.core.data.entities.channel.Channel
 import top.yogiczy.mytv.core.data.entities.epg.EpgProgramme
 import top.yogiczy.mytv.core.data.entities.epg.EpgProgrammeRecent
@@ -20,6 +22,7 @@ import top.yogiczy.mytv.tv.ui.screens.channel.components.ChannelNumber
 import top.yogiczy.mytv.tv.ui.screens.videoplayer.player.VideoPlayer
 import top.yogiczy.mytv.tv.ui.theme.MyTVTheme
 import top.yogiczy.mytv.tv.ui.tooling.PreviewWithLayoutGrids
+import top.yogiczy.mytv.tv.ui.utils.liquidGlassSurface
 
 @Composable
 fun ChannelTempScreen(
@@ -28,36 +31,44 @@ fun ChannelTempScreen(
     channelUrlIdxProvider: () -> Int = { 0 },
     channelNumberProvider: () -> Int = { 0 },
     showChannelLogoProvider: () -> Boolean = { false },
+    isFavoriteProvider: () -> Boolean = { false },
     recentEpgProgrammeProvider: () -> EpgProgrammeRecent? = { null },
     isInTimeShiftProvider: () -> Boolean = { false },
     currentPlaybackEpgProgrammeProvider: () -> EpgProgramme? = { null },
     videoPlayerMetadataProvider: () -> VideoPlayer.Metadata = { VideoPlayer.Metadata() },
 ) {
     val childPadding = rememberChildPadding()
+    val numberPillShape = remember { RoundedCornerShape(16.dp) }
 
     Box(modifier = modifier.fillMaxSize()) {
-        ChannelNumber(
+        Box(
             modifier = Modifier
                 .align(Alignment.TopEnd)
-                .padding(top = childPadding.top, end = childPadding.end),
-            channelNumberProvider = { channelNumberProvider().toString().padStart(2, '0') },
-        )
+                .padding(top = childPadding.top, end = childPadding.end)
+                .liquidGlassSurface(shape = numberPillShape, borderWidth = 1.dp)
+                .padding(horizontal = 16.dp, vertical = 6.dp),
+        ) {
+            ChannelNumber(
+                channelNumberProvider = { channelNumberProvider().toString().padStart(2, '0') },
+            )
+        }
 
         ChannelInfo(
             modifier = Modifier
                 .align(Alignment.BottomStart)
                 .background(
-                    brush = Brush.linearGradient(
-                        colors = listOf(
-                            Color(0x00000000),
-                            Color(0xB4000000),
-                            Color(0xF3000000),
-                        ),
-                        start = Offset(0f, 0f),
-                        end = Offset(0f, Float.POSITIVE_INFINITY),
+                    brush = Brush.verticalGradient(
+                        0.0f to Color.Transparent,
+                        0.32f to Color(0x99070D1A),
+                        1.0f to Color(0xEC050912),
                     )
                 )
-                .padding(childPadding.paddingValues),
+                .padding(
+                    start = childPadding.start,
+                    end = childPadding.end,
+                    top = 36.dp,
+                    bottom = childPadding.bottom,
+                ),
             channelProvider = channelProvider,
             channelUrlIdxProvider = channelUrlIdxProvider,
             recentEpgProgrammeProvider = recentEpgProgrammeProvider,
@@ -65,6 +76,7 @@ fun ChannelTempScreen(
             currentPlaybackEpgProgrammeProvider = currentPlaybackEpgProgrammeProvider,
             videoPlayerMetadataProvider = videoPlayerMetadataProvider,
             showChannelLogoProvider = showChannelLogoProvider,
+            isFavoriteProvider = isFavoriteProvider,
         )
     }
 }
@@ -78,6 +90,7 @@ private fun ChannelTempScreenPreview() {
                 channelProvider = { Channel.EXAMPLE.copy(name = "长标题".repeat(4)) },
                 channelUrlIdxProvider = { 0 },
                 channelNumberProvider = { 8 },
+                isFavoriteProvider = { true },
                 recentEpgProgrammeProvider = { EpgProgrammeRecent.EXAMPLE },
             )
         }

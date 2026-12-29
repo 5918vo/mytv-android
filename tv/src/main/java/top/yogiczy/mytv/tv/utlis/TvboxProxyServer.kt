@@ -9,6 +9,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import top.yogiczy.mytv.core.data.repositories.vod.SpiderLoader
 import top.yogiczy.mytv.core.data.utils.Loggable
+import java.io.ByteArrayInputStream
+import java.io.FileInputStream
 import java.io.InputStream
 
 /**
@@ -103,12 +105,17 @@ object TvboxProxyServer : Loggable() {
 
                 when (body) {
                     is InputStream -> {
-                        val available = runCatching { body.available() }.getOrDefault(-1)
-                        response.headers.set("Content-Type", contentType)
-                        if (available > 0) {
-                            response.sendStream(body, available.toLong())
+                        // 仅 ByteArrayInputStream / FileInputStream 的 available() 可靠代表总字节数；
+                        // 网络/分块流调用 available() 往往仅返回首个 TCP 分包长度，传给 sendStream 会导致截断
+                        val exactLength = if (body is ByteArrayInputStream || body is FileInputStream) {
+                            runCatching { body.available() }.getOrDefault(-1)
                         } else {
-                            // 对于未知长度流，分块或直接缓冲转发（避免 available==0 截断）
+                            -1
+                        }
+                        if (exactLength > 0) {
+                            response.headers.set("Content-Type", contentType)
+                            response.sendStream(body, exactLength.toLong())
+                        } else {
                             val bytes = body.use { it.readBytes() }
                             response.send(contentType, bytes)
                         }

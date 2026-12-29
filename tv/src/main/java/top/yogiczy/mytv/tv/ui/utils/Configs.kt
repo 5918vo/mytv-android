@@ -9,6 +9,7 @@ import top.yogiczy.mytv.core.data.entities.iptvsource.IptvSource
 import top.yogiczy.mytv.core.data.entities.iptvsource.IptvSourceList
 import top.yogiczy.mytv.core.data.entities.vod.VodFavoriteItem
 import top.yogiczy.mytv.core.data.entities.vod.VodHistoryItem
+import top.yogiczy.mytv.core.data.network.DohDns
 import top.yogiczy.mytv.core.data.utils.Constants
 import top.yogiczy.mytv.core.data.utils.SP
 import top.yogiczy.mytv.tv.ui.screens.videoplayer.VideoPlayerDisplayMode
@@ -27,6 +28,15 @@ object Configs {
 
         /** 协议已同意 */
         APP_AGREEMENT_AGREED,
+
+        /** 启动默认进入模式 */
+        APP_STARTUP_MODE,
+
+        /** 上一次退出/切换时的模式（live / vod） */
+        APP_LAST_MODE,
+
+        /** DNS-over-HTTPS 加密解析开关 */
+        NETWORK_DOH_ENABLE,
 
         /** ==================== 调式 ==================== */
         /** 显示fps */
@@ -56,6 +66,15 @@ object Configs {
 
         /** 点播跳过片尾（秒） */
         VOD_SKIP_OUTRO_SEC,
+
+        /** 点播搜索历史关键词 */
+        VOD_SEARCH_HISTORY,
+
+        /** 点播自动连播下一集 */
+        VOD_AUTO_PLAY_NEXT,
+
+        /** 点播首页显示「继续观看」栏 */
+        VOD_CONTINUE_WATCHING_SHOW,
 
         /** ==================== 直播源 ==================== */
         /** 上一次频道序号 */
@@ -187,6 +206,28 @@ object Configs {
         get() = SP.getBoolean(KEY.APP_AGREEMENT_AGREED.name, false)
         set(value) = SP.putBoolean(KEY.APP_AGREEMENT_AGREED.name, value)
 
+    /** 启动默认进入模式（直播 / 点播 / 记住上次） */
+    var appStartupMode: AppStartupMode
+        get() = AppStartupMode.fromValue(
+            SP.getInt(KEY.APP_STARTUP_MODE.name, AppStartupMode.LIVE.value)
+        )
+        set(value) = SP.putInt(KEY.APP_STARTUP_MODE.name, value.value)
+
+    /** 上一次所在模式（"live" 或 "vod"） */
+    var appLastMode: String
+        get() = SP.getString(KEY.APP_LAST_MODE.name, "live").ifBlank { "live" }
+        set(value) = SP.putString(KEY.APP_LAST_MODE.name, if (value == "vod") "vod" else "live")
+
+    /** 启用 DNS-over-HTTPS (DoH) 加密解析 */
+    var networkDohEnable: Boolean
+        get() = SP.getBoolean(KEY.NETWORK_DOH_ENABLE.name, true).also {
+            DohDns.enabled = it
+        }
+        set(value) {
+            SP.putBoolean(KEY.NETWORK_DOH_ENABLE.name, value)
+            DohDns.enabled = value
+        }
+
     /** ==================== 调式 ==================== */
     /** 显示fps */
     var debugShowFps: Boolean
@@ -280,6 +321,38 @@ object Configs {
     var vodSkipOutroSec: Int
         get() = SP.getInt(KEY.VOD_SKIP_OUTRO_SEC.name, 0)
         set(value) = SP.putInt(KEY.VOD_SKIP_OUTRO_SEC.name, value.coerceAtLeast(0))
+
+    /** 点播搜索历史关键词（最多保留 12 条，最近优先） */
+    var vodSearchHistory: List<String>
+        get() = runCatching {
+            val raw = SP.getString(KEY.VOD_SEARCH_HISTORY.name, "")
+            if (raw.isBlank()) emptyList()
+            else Json.decodeFromString<List<String>>(raw)
+        }.getOrDefault(emptyList())
+        set(value) = SP.putString(
+            KEY.VOD_SEARCH_HISTORY.name,
+            Json.encodeToString(value.map { it.trim() }.filter { it.isNotEmpty() }.distinct().take(12)),
+        )
+
+    fun addVodSearchHistory(keyword: String) {
+        val trimmed = keyword.trim()
+        if (trimmed.isEmpty()) return
+        vodSearchHistory = (listOf(trimmed) + vodSearchHistory.filterNot { it.equals(trimmed, ignoreCase = true) }).take(12)
+    }
+
+    fun clearVodSearchHistory() {
+        vodSearchHistory = emptyList()
+    }
+
+    /** 点播自动连播下一集 */
+    var vodAutoPlayNext: Boolean
+        get() = SP.getBoolean(KEY.VOD_AUTO_PLAY_NEXT.name, true)
+        set(value) = SP.putBoolean(KEY.VOD_AUTO_PLAY_NEXT.name, value)
+
+    /** 点播首页显示「继续观看」栏 */
+    var vodContinueWatchingShow: Boolean
+        get() = SP.getBoolean(KEY.VOD_CONTINUE_WATCHING_SHOW.name, true)
+        set(value) = SP.putBoolean(KEY.VOD_CONTINUE_WATCHING_SHOW.name, value)
 
     /** ==================== 直播源 ==================== */
     /** 上一次直播源序号 */
@@ -486,6 +559,21 @@ object Configs {
     var videoPlayerSkipMultipleFramesOnSameVSync: Boolean
         get() = SP.getBoolean(KEY.VIDEO_PLAYER_SKIP_MULTIPLE_FRAMES_ON_SAME_VSYNC.name, false)
         set(value) = SP.putBoolean(KEY.VIDEO_PLAYER_SKIP_MULTIPLE_FRAMES_ON_SAME_VSYNC.name, value)
+
+    enum class AppStartupMode(val value: Int, val label: String) {
+        /** 直播 */
+        LIVE(0, "直播"),
+
+        /** 点播 */
+        VOD(1, "点播"),
+
+        /** 记住上次 */
+        REMEMBER_LAST(2, "记住上次");
+
+        companion object {
+            fun fromValue(v: Int): AppStartupMode = entries.firstOrNull { it.value == v } ?: LIVE
+        }
+    }
 
     enum class UiTimeShowMode(val value: Int) {
         /** 隐藏 */

@@ -10,7 +10,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.lifecycle.viewmodel.compose.viewModel
-import androidx.tv.material3.Switch
 import kotlinx.coroutines.launch
 import top.yogiczy.mytv.core.data.entities.epgsource.EpgSourceList
 import top.yogiczy.mytv.core.data.repositories.epg.EpgRepository
@@ -34,7 +33,7 @@ fun SettingsCategoryEpg(
                 headlineContent = "节目单启用",
                 supportingContent = "首次加载时可能会较为缓慢",
                 trailingContent = {
-                    Switch(settingsViewModel.epgEnable, null)
+                    SettingsSwitch(settingsViewModel.epgEnable)
                 },
                 onSelected = {
                     settingsViewModel.epgEnable = !settingsViewModel.epgEnable

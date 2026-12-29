@@ -3,6 +3,7 @@ package top.yogiczy.mytv.tv.ui.screens.channel
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
@@ -13,6 +14,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.consumeAsFlow
@@ -20,23 +22,34 @@ import kotlinx.coroutines.flow.debounce
 import top.yogiczy.mytv.tv.ui.rememberChildPadding
 import top.yogiczy.mytv.tv.ui.screens.channel.components.ChannelNumber
 import top.yogiczy.mytv.tv.ui.theme.MyTVTheme
+import top.yogiczy.mytv.tv.ui.utils.liquidGlassSurface
 
 @Composable
 fun ChannelNumberSelectScreen(
     modifier: Modifier = Modifier,
     channelNumberProvider: () -> String = { "" },
 ) {
+    val number = channelNumberProvider()
+    if (number.isEmpty()) return
+
     val childPadding = rememberChildPadding()
+    val pillShape = remember { RoundedCornerShape(18.dp) }
 
     Box(
         modifier = modifier
             .fillMaxSize()
-            .padding(top = childPadding.top, end = childPadding.end)
+            .padding(top = childPadding.top, end = childPadding.end),
     ) {
-        ChannelNumber(
-            modifier = Modifier.align(Alignment.TopEnd),
-            channelNumberProvider = channelNumberProvider,
-        )
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .liquidGlassSurface(shape = pillShape, selected = true, borderWidth = 1.dp)
+                .padding(horizontal = 20.dp, vertical = 8.dp),
+        ) {
+            ChannelNumber(
+                channelNumberProvider = { number },
+            )
+        }
     }
 }
 

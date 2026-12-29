@@ -16,6 +16,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -36,6 +38,7 @@ import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Border
 import androidx.tv.material3.Card
 import androidx.tv.material3.CardDefaults
+import androidx.tv.material3.Icon
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import top.yogiczy.mytv.core.data.entities.channel.Channel
@@ -53,6 +56,7 @@ fun ChannelItem(
     channelProvider: () -> Channel = { Channel() },
     channelNumberProvider: () -> String = { "" },
     isPlayingProvider: () -> Boolean = { false },
+    isFavoriteProvider: () -> Boolean = { false },
     showChannelLogoProvider: () -> Boolean = { false },
     onChannelSelected: () -> Unit = {},
     onChannelFavoriteToggle: () -> Unit = {},
@@ -125,6 +129,7 @@ fun ChannelItem(
                     channelProvider = channelProvider,
                     channelNumberProvider = channelNumberProvider,
                     isPlayingProvider = isPlayingProvider,
+                    isFavoriteProvider = isFavoriteProvider,
                     recentEpgProgrammeProvider = recentEpgProgrammeProvider,
                     isFocusedProvider = { isFocused },
                 )
@@ -146,20 +151,23 @@ private fun ChannelItemContent(
     channelProvider: () -> Channel = { Channel() },
     channelNumberProvider: () -> String = { "" },
     isPlayingProvider: () -> Boolean = { false },
+    isFavoriteProvider: () -> Boolean = { false },
     recentEpgProgrammeProvider: () -> EpgProgrammeRecent? = { null },
     isFocusedProvider: () -> Boolean = { false },
 ) {
     val channel = channelProvider()
     val channelNumber = channelNumberProvider()
     val isPlaying = isPlayingProvider()
+    val isFavorite = isFavoriteProvider()
     val recentEpgProgramme = recentEpgProgrammeProvider()
     val isFocused = isFocusedProvider()
     val programmeTitle = recentEpgProgramme?.now?.title?.trim().orEmpty()
 
     val primaryColor = if (isFocused) Color.Black else Color.White
     val secondaryColor = if (isFocused) Color.Black.copy(alpha = 0.72f) else Color.White.copy(alpha = 0.78f)
-    val badgeColor = if (isFocused) Color.Black.copy(alpha = 0.34f) else Color.White.copy(alpha = 0.32f)
-    val playingDotColor = if (isFocused) MaterialTheme.colorScheme.primary else Color(0xFF4ADE80)
+    val badgeColor = if (isFocused) Color.Black.copy(alpha = 0.34f) else Color.White.copy(alpha = 0.38f)
+    val playingDotColor = if (isFocused) Color(0xFF16A34A) else Color(0xFF4ADE80)
+    val starColor = if (isFocused) Color(0xFFD97706) else Color(0xFFFBBF24)
 
     Column(
         modifier = modifier
@@ -195,6 +203,16 @@ private fun ChannelItemContent(
                     .weight(1f)
                     .ifElse(isFocused, Modifier.basicMarquee()),
             )
+
+            if (isFavorite) {
+                Spacer(modifier = Modifier.width(3.dp))
+                Icon(
+                    imageVector = Icons.Default.Star,
+                    contentDescription = null,
+                    tint = starColor,
+                    modifier = Modifier.size(12.dp),
+                )
+            }
 
             if (channelNumber.isNotBlank()) {
                 Spacer(modifier = Modifier.width(4.dp))
@@ -246,8 +264,8 @@ private fun ChannelItemProgress(
                         .fillMaxWidth(nowProgramme.progress().coerceIn(0f, 1f))
                         .height(3.dp)
                         .background(
-                            color = if (isFocused) MaterialTheme.colorScheme.primary
-                            else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f),
+                            color = if (isFocused) Color(0xFF0284C7)
+                            else Color(0xFF38BDF8),
                             shape = RoundedCornerShape(topEnd = 2.dp, bottomEnd = 2.dp),
                         ),
                 )

@@ -10,6 +10,7 @@ import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import top.yogiczy.mytv.core.data.entities.vod.VodSite
+import top.yogiczy.mytv.core.data.network.DohDns
 import top.yogiczy.mytv.core.data.utils.Logger
 import java.io.File
 import java.io.IOException
@@ -39,6 +40,7 @@ object SpiderLoader {
     private val spiderCache = ConcurrentHashMap<String, Any>()
 
     private val httpClient = OkHttpClient.Builder()
+        .dns(DohDns)
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(25, TimeUnit.SECONDS)
         .followRedirects(true)
@@ -46,6 +48,10 @@ object SpiderLoader {
 
     fun init(context: Context) {
         appContext = context.applicationContext
+    }
+
+    fun clearInstances() {
+        spiderCache.clear()
     }
 
     suspend fun homeContent(site: VodSite, filter: Boolean = true): String =

@@ -139,6 +139,7 @@ fun ChannelScreenTopRight(
     channelNumberProvider: () -> String = { "" },
 ) {
     val childPadding = rememberChildPadding()
+    val pillShape = remember { RoundedCornerShape(18.dp) }
 
     Box(
         modifier = modifier
@@ -146,16 +147,19 @@ fun ChannelScreenTopRight(
             .padding(top = childPadding.top, end = childPadding.end),
     ) {
         Row(
-            modifier = Modifier.align(Alignment.TopEnd),
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .liquidGlassSurface(shape = pillShape, borderWidth = 1.dp)
+                .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             ChannelNumber(channelNumberProvider = channelNumberProvider)
 
-            Box(modifier = Modifier.padding(horizontal = 8.dp)) {
+            Box(modifier = Modifier.padding(horizontal = 10.dp)) {
                 Spacer(
                     modifier = Modifier
-                        .background(MaterialTheme.colorScheme.onSurface)
-                        .width(2.dp)
+                        .background(Color.White.copy(alpha = 0.35f))
+                        .width(1.5.dp)
                         .height(30.dp),
                 )
             }
@@ -322,6 +326,7 @@ private fun ChannelScreenBottom(
                 currentPlaybackEpgProgrammeProvider = currentPlaybackEpgProgrammeProvider,
                 videoPlayerMetadataProvider = videoPlayerMetadataProvider,
                 showChannelLogoProvider = showChannelLogoProvider,
+                isFavoriteProvider = { favoriteEnabled && favoriteNames.contains(currentChannel.name) },
             )
 
             // 方向 A：顶部横向分组胶囊 Tab
@@ -443,6 +448,7 @@ private fun ChannelScreenBottom(
                                 channelProvider = { channel },
                                 channelNumberProvider = { channelNo },
                                 isPlayingProvider = { channel == currentChannel },
+                                isFavoriteProvider = { favoriteEnabled && favoriteNames.contains(channel.name) },
                                 showChannelLogoProvider = showChannelLogoProvider,
                                 onChannelSelected = { onChannelSelected(channel) },
                                 onChannelFavoriteToggle = { onChannelFavoriteToggle(channel) },

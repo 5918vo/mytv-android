@@ -112,7 +112,9 @@ class MainContentState(
         })
 
         videoPlayerState.onReady {
-            settingsViewModel.iptvPlayableHostList += getUrlHost(_currentChannel.urlList[_currentChannelUrlIdx])
+            _currentChannel.urlList.getOrNull(_currentChannelUrlIdx)?.let { url ->
+                settingsViewModel.iptvPlayableHostList += getUrlHost(url)
+            }
             coroutineScope.launch {
                 val name = _currentChannel.name
                 val urlIdx = _currentChannelUrlIdx
@@ -126,7 +128,9 @@ class MainContentState(
         videoPlayerState.onError {
             if (_currentPlaybackEpgProgramme != null) return@onError
 
-            settingsViewModel.iptvPlayableHostList -= getUrlHost(_currentChannel.urlList[_currentChannelUrlIdx])
+            _currentChannel.urlList.getOrNull(_currentChannelUrlIdx)?.let { url ->
+                settingsViewModel.iptvPlayableHostList -= getUrlHost(url)
+            }
 
             if (_currentChannelUrlIdx < _currentChannel.urlList.size - 1) {
                 changeCurrentChannel(_currentChannel, _currentChannelUrlIdx + 1)
@@ -220,7 +224,9 @@ class MainContentState(
         if (channel == _currentChannel && urlIdx == _currentChannelUrlIdx && playbackEpgProgramme == _currentPlaybackEpgProgramme) return
 
         if (channel == _currentChannel && urlIdx != _currentChannelUrlIdx) {
-            settingsViewModel.iptvPlayableHostList -= getUrlHost(_currentChannel.urlList[_currentChannelUrlIdx])
+            _currentChannel.urlList.getOrNull(_currentChannelUrlIdx)?.let { oldUrl ->
+                settingsViewModel.iptvPlayableHostList -= getUrlHost(oldUrl)
+            }
         }
 
         _isTempChannelScreenVisible = true
@@ -233,7 +239,7 @@ class MainContentState(
 
         _currentPlaybackEpgProgramme = playbackEpgProgramme
 
-        var url = _currentChannel.urlList[_currentChannelUrlIdx]
+        var url = _currentChannel.urlList.getOrNull(_currentChannelUrlIdx) ?: return
         if (_currentPlaybackEpgProgramme != null) {
             val timeFormat = SimpleDateFormat("yyyyMMddHHmmss", Locale.getDefault())
             val query = listOf(
@@ -252,6 +258,28 @@ class MainContentState(
             videoPlayerState.stop()
         } else {
             videoPlayerState.prepare(url)
+        }
+    }
+
+    fun reloadCurrentChannel() {
+        val url = _currentChannel.urlList.getOrNull(_currentChannelUrlIdx) ?: return
+        _isTempChannelScreenVisible = true
+        if (ChannelUtil.isHybridWebViewUrl(url)) {
+            videoPlayerState.stop()
+        } else {
+            videoPlayerState.prepare(url)
+        }
+    }
+
+    fun switchToNextUrl() {
+        if (_currentChannel.urlList.size > 1) {
+            changeCurrentChannel(
+                _currentChannel,
+                (_currentChannelUrlIdx + 1) % _currentChannel.urlList.size,
+                _currentPlaybackEpgProgramme,
+            )
+        } else {
+            reloadCurrentChannel()
         }
     }
 
@@ -303,7 +331,8 @@ class MainContentState(
         urlIdx: Int? = _currentChannelUrlIdx,
     ): Boolean {
         val currentUrlIdx = getUrlIdx(channel.urlList, urlIdx)
-        return ChannelUtil.urlSupportPlayback(channel.urlList[currentUrlIdx])
+        val url = channel.urlList.getOrNull(currentUrlIdx) ?: return false
+        return ChannelUtil.urlSupportPlayback(url)
     }
 }
 

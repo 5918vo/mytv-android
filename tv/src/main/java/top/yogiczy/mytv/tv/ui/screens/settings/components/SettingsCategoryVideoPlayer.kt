@@ -9,7 +9,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.lifecycle.viewmodel.compose.viewModel
-import androidx.tv.material3.Switch
 import top.yogiczy.mytv.core.util.utils.humanizeMs
 import top.yogiczy.mytv.tv.ui.material.LocalPopupManager
 import top.yogiczy.mytv.tv.ui.material.SimplePopup
@@ -44,7 +43,7 @@ fun SettingsCategoryVideoPlayer(
             SettingsListItem(
                 headlineContent = "强制音频软解",
                 trailingContent = {
-                    Switch(settingsViewModel.videoPlayerForceAudioSoftDecode, null)
+                    SettingsSwitch(settingsViewModel.videoPlayerForceAudioSoftDecode)
                 },
                 onSelected = {
                     settingsViewModel.videoPlayerForceAudioSoftDecode =
@@ -57,7 +56,7 @@ fun SettingsCategoryVideoPlayer(
             SettingsListItem(
                 headlineContent = "停止上一媒体项",
                 trailingContent = {
-                    Switch(settingsViewModel.videoPlayerStopPreviousMediaItem, null)
+                    SettingsSwitch(settingsViewModel.videoPlayerStopPreviousMediaItem)
                 },
                 onSelected = {
                     settingsViewModel.videoPlayerStopPreviousMediaItem =
@@ -70,7 +69,7 @@ fun SettingsCategoryVideoPlayer(
             SettingsListItem(
                 headlineContent = "跳过多帧渲染",
                 trailingContent = {
-                    Switch(settingsViewModel.videoPlayerSkipMultipleFramesOnSameVSync, null)
+                    SettingsSwitch(settingsViewModel.videoPlayerSkipMultipleFramesOnSameVSync)
                 },
                 onSelected = {
                     settingsViewModel.videoPlayerSkipMultipleFramesOnSameVSync =

@@ -1,6 +1,9 @@
 package top.yogiczy.mytv.tv.utlis
 
 import android.content.Context
+import android.media.AudioManager
+import android.os.Build
+import android.view.KeyEvent
 import com.koushikdutta.async.AsyncServer
 import com.koushikdutta.async.http.body.JSONObjectBody
 import com.koushikdutta.async.http.body.MultipartFormDataBody
@@ -14,12 +17,15 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import org.json.JSONArray
 import org.json.JSONObject
 import top.yogiczy.mytv.core.data.entities.epg.EpgProgrammeReserveList
 import top.yogiczy.mytv.core.data.entities.epgsource.EpgSource
 import top.yogiczy.mytv.core.data.entities.epgsource.EpgSourceList
 import top.yogiczy.mytv.core.data.entities.iptvsource.IptvSource
 import top.yogiczy.mytv.core.data.entities.iptvsource.IptvSourceList
+import top.yogiczy.mytv.core.data.network.DohDns
+import top.yogiczy.mytv.core.data.repositories.vod.VodRepository
 import top.yogiczy.mytv.core.data.utils.Constants
 import top.yogiczy.mytv.core.data.utils.Globals
 import top.yogiczy.mytv.core.data.utils.Loggable
@@ -34,15 +40,28 @@ import java.net.Inet4Address
 import java.net.NetworkInterface
 import java.net.SocketException
 
+data class VodDirectPlayRequest(
+    val url: String,
+    val title: String = "手机推送视频",
+    val headers: Map<String, String> = emptyMap(),
+)
+
 object HttpServer : Loggable() {
     private const val SERVER_PORT = 10481
     private val uploadedApkFile = File(Globals.cacheDir, "uploaded_apk.apk")
         .apply { deleteOnExit() }
 
     val serverUrl: String by lazy { "http://${getLocalIpAddress()}:${SERVER_PORT}" }
-    val vodSearchFlow = MutableSharedFlow<String>(extraBufferCapacity = 1)
+    val vodSearchFlow = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    val vodDirectPlayFlow = MutableSharedFlow<VodDirectPlayRequest>(extraBufferCapacity = 2)
+    val appModeFlow = MutableSharedFlow<String>(extraBufferCapacity = 2)
+    val remoteActionFlow = MutableSharedFlow<String>(extraBufferCapacity = 8)
+
+    @Volatile
+    var remoteKeyDispatcher: ((Int) -> Unit)? = null
 
     fun start(context: Context) {
+        DohDns.enabled = Configs.networkDohEnable
         CoroutineScope(Dispatchers.IO).launch {
             try {
                 val server = AsyncHttpServer()
@@ -80,6 +99,26 @@ object HttpServer : Loggable() {
 
                 server.post("/api/vod/search") { request, response ->
                     handleVodSearch(request, response)
+                }
+
+                server.post("/api/vod/play") { request, response ->
+                    handleVodDirectPlay(request, response)
+                }
+
+                server.post("/api/vod/cache/clear") { _, response ->
+                    handleVodCacheClear(response)
+                }
+
+                server.get("/api/vod/state") { _, response ->
+                    handleVodStateGet(response)
+                }
+
+                server.post("/api/app/mode") { request, response ->
+                    handleAppModeSwitch(request, response)
+                }
+
+                server.post("/api/remote/key") { request, response ->
+                    handleRemoteKey(request, response, context)
                 }
 
                 server.post("/api/video-player-user-agent/push") { request, response ->
@@ -264,7 +303,175 @@ object HttpServer : Loggable() {
             }
             return
         }
+        Configs.addVodSearchHistory(keyword)
         vodSearchFlow.tryEmit(keyword)
+        wrapResponse(response).send("success")
+    }
+
+    private fun handleVodDirectPlay(
+        request: AsyncHttpServerRequest,
+        response: AsyncHttpServerResponse,
+    ) {
+        val body = runCatching { request.getBody<JSONObjectBody>()?.get() }.getOrNull()
+        val url = body?.optString("url", "")?.trim().orEmpty()
+        if (url.isEmpty() || !url.startsWith("http", ignoreCase = true)) {
+            wrapResponse(response).apply {
+                code(400)
+                setContentType("application/json")
+                send(JSONObject().put("error", "直链播放地址须以 http:// 或 https:// 开头").toString())
+            }
+            return
+        }
+        val title = body?.optString("title", "")?.trim().orEmpty().ifEmpty { "手机推送视频" }
+        val headers = LinkedHashMap<String, String>()
+        val headersObj = body?.optJSONObject("headers")
+        if (headersObj != null) {
+            val keys = headersObj.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                val v = headersObj.optString(k, "").trim()
+                if (k.isNotBlank() && v.isNotEmpty()) headers[k] = v
+            }
+        }
+        vodDirectPlayFlow.tryEmit(VodDirectPlayRequest(url = url, title = title, headers = headers))
+        wrapResponse(response).send("success")
+    }
+
+    private fun handleVodCacheClear(response: AsyncHttpServerResponse) {
+        VodRepository.clearCache()
+        remoteActionFlow.tryEmit("cache_clear")
+        wrapResponse(response).send("success")
+    }
+
+    private fun handleVodStateGet(response: AsyncHttpServerResponse) {
+        val obj = JSONObject()
+            .put("currentMode", Configs.appLastMode)
+            .put("startupMode", Configs.appStartupMode.label)
+            .put("vodSourceUrl", Configs.vodSourceUrl)
+            .put("historyCount", Configs.vodHistoryList.size)
+            .put("favoriteCount", Configs.vodFavoriteList.size)
+            .put("networkDohEnable", Configs.networkDohEnable)
+
+        val historyArr = JSONArray()
+        Configs.vodHistoryList.take(10).forEach { h ->
+            historyArr.put(
+                JSONObject()
+                    .put("vodName", h.vodName)
+                    .put("siteName", h.siteName)
+                    .put("episodeName", h.episodeName)
+                    .put("positionMs", h.positionMs)
+                    .put("durationMs", h.durationMs)
+            )
+        }
+        obj.put("recentHistory", historyArr)
+
+        val favArr = JSONArray()
+        Configs.vodFavoriteList.take(10).forEach { f ->
+            favArr.put(
+                JSONObject()
+                    .put("vodName", f.vodName)
+                    .put("siteName", f.siteName)
+                    .put("remarks", f.remarks)
+            )
+        }
+        obj.put("recentFavorites", favArr)
+
+        val searchArr = JSONArray()
+        Configs.vodSearchHistory.forEach { searchArr.put(it) }
+        obj.put("searchHistory", searchArr)
+
+        wrapResponse(response).apply {
+            setContentType("application/json")
+            send(obj.toString())
+        }
+    }
+
+    private fun handleAppModeSwitch(
+        request: AsyncHttpServerRequest,
+        response: AsyncHttpServerResponse,
+    ) {
+        val body = runCatching { request.getBody<JSONObjectBody>()?.get() }.getOrNull()
+        val mode = body?.optString("mode", "")?.trim()?.lowercase().orEmpty()
+        if (mode != "live" && mode != "vod") {
+            wrapResponse(response).apply {
+                code(400)
+                setContentType("application/json")
+                send(JSONObject().put("error", "模式须为 live 或 vod").toString())
+            }
+            return
+        }
+        Configs.appLastMode = mode
+        appModeFlow.tryEmit(mode)
+        remoteActionFlow.tryEmit(mode)
+        wrapResponse(response).send("success")
+    }
+
+    @Suppress("DEPRECATION")
+    private fun handleRemoteKey(
+        request: AsyncHttpServerRequest,
+        response: AsyncHttpServerResponse,
+        context: Context,
+    ) {
+        val body = runCatching { request.getBody<JSONObjectBody>()?.get() }.getOrNull()
+        val action = body?.optString("action", "")?.trim()?.lowercase().orEmpty()
+        if (action.isEmpty()) {
+            wrapResponse(response).apply {
+                code(400)
+                setContentType("application/json")
+                send(JSONObject().put("error", "遥控指令不能为空").toString())
+            }
+            return
+        }
+
+        when (action) {
+            "up" -> remoteKeyDispatcher?.invoke(KeyEvent.KEYCODE_DPAD_UP)
+            "down" -> remoteKeyDispatcher?.invoke(KeyEvent.KEYCODE_DPAD_DOWN)
+            "left" -> remoteKeyDispatcher?.invoke(KeyEvent.KEYCODE_DPAD_LEFT)
+            "right" -> remoteKeyDispatcher?.invoke(KeyEvent.KEYCODE_DPAD_RIGHT)
+            "ok", "center", "enter" -> remoteKeyDispatcher?.invoke(KeyEvent.KEYCODE_DPAD_CENTER)
+            "back" -> remoteKeyDispatcher?.invoke(KeyEvent.KEYCODE_BACK)
+            "menu" -> remoteKeyDispatcher?.invoke(KeyEvent.KEYCODE_MENU)
+            "play_pause" -> {
+                remoteKeyDispatcher?.invoke(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
+                remoteActionFlow.tryEmit("play_pause")
+            }
+            "vol_up" -> runCatching {
+                val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+                am?.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_RAISE, AudioManager.FLAG_SHOW_UI)
+            }
+            "vol_down" -> runCatching {
+                val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+                am?.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_LOWER, AudioManager.FLAG_SHOW_UI)
+            }
+            "mute" -> runCatching {
+                val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+                if (am != null) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                        am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_TOGGLE_MUTE, AudioManager.FLAG_SHOW_UI)
+                    } else {
+                        am.setStreamMute(AudioManager.STREAM_MUSIC, true)
+                    }
+                }
+            }
+            "live", "vod" -> {
+                Configs.appLastMode = action
+                appModeFlow.tryEmit(action)
+                remoteActionFlow.tryEmit(action)
+            }
+            "cache_clear" -> {
+                VodRepository.clearCache()
+                remoteActionFlow.tryEmit("cache_clear")
+            }
+            else -> {
+                wrapResponse(response).apply {
+                    code(400)
+                    setContentType("application/json")
+                    send(JSONObject().put("error", "不支持的遥控指令: $action").toString())
+                }
+                return
+            }
+        }
+
         wrapResponse(response).send("success")
     }
 
@@ -290,6 +497,10 @@ object HttpServer : Loggable() {
                         appBootLaunch = Configs.appBootLaunch,
                         appLastLatestVersion = Configs.appLastLatestVersion,
                         appAgreementAgreed = Configs.appAgreementAgreed,
+                        appStartupMode = Configs.appStartupMode,
+                        vodAutoPlayNext = Configs.vodAutoPlayNext,
+                        vodContinueWatchingShow = Configs.vodContinueWatchingShow,
+                        networkDohEnable = Configs.networkDohEnable,
                         debugShowFps = Configs.debugShowFps,
                         debugShowVideoPlayerMetadata = Configs.debugShowVideoPlayerMetadata,
                         debugShowLayoutGrids = Configs.debugShowLayoutGrids,
@@ -341,6 +552,10 @@ object HttpServer : Loggable() {
         Configs.appBootLaunch = configs.appBootLaunch
         Configs.appLastLatestVersion = configs.appLastLatestVersion
         Configs.appAgreementAgreed = configs.appAgreementAgreed
+        Configs.appStartupMode = configs.appStartupMode
+        Configs.vodAutoPlayNext = configs.vodAutoPlayNext
+        Configs.vodContinueWatchingShow = configs.vodContinueWatchingShow
+        Configs.networkDohEnable = configs.networkDohEnable
         Configs.debugShowFps = configs.debugShowFps
         Configs.debugShowVideoPlayerMetadata = configs.debugShowVideoPlayerMetadata
         Configs.debugShowLayoutGrids = configs.debugShowLayoutGrids
@@ -481,6 +696,10 @@ private data class AllSettings(
     val appBootLaunch: Boolean = false,
     val appLastLatestVersion: String = "",
     val appAgreementAgreed: Boolean = false,
+    val appStartupMode: Configs.AppStartupMode = Configs.AppStartupMode.LIVE,
+    val vodAutoPlayNext: Boolean = true,
+    val vodContinueWatchingShow: Boolean = true,
+    val networkDohEnable: Boolean = true,
     val debugShowFps: Boolean = false,
     val debugShowVideoPlayerMetadata: Boolean = false,
     val debugShowLayoutGrids: Boolean = false,

@@ -1,6 +1,5 @@
 package top.yogiczy.mytv.tv.ui.screens.components
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -8,9 +7,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Border
@@ -24,8 +28,8 @@ import top.yogiczy.mytv.tv.ui.material.DrawerPosition
 import top.yogiczy.mytv.tv.ui.material.PopupHandleableApplication
 import top.yogiczy.mytv.tv.ui.material.SimplePopup
 import top.yogiczy.mytv.tv.ui.theme.MyTVTheme
-import top.yogiczy.mytv.tv.ui.theme.colors
 import top.yogiczy.mytv.tv.ui.tooling.PreviewWithLayoutGrids
+import top.yogiczy.mytv.tv.ui.utils.LiquidGlass
 import top.yogiczy.mytv.tv.ui.utils.focusOnLaunchedSaveable
 import top.yogiczy.mytv.tv.ui.utils.handleKeyEvents
 import top.yogiczy.mytv.tv.ui.utils.ifElse
@@ -41,6 +45,7 @@ fun <T> SelectDialog(
     onDataSelected: (T) -> Unit = {},
     visibleProvider: () -> Boolean = { true },
     onDismissRequest: (() -> Unit)? = null,
+    columns: Int = 10,
 ) {
     val currentData = currentDataProvider()
     val dataList = dataListProvider()
@@ -56,18 +61,20 @@ fun <T> SelectDialog(
         ) {
             LazyVerticalGrid(
                 modifier = modifier,
-                columns = GridCells.Fixed(10),
+                columns = GridCells.Fixed(columns),
                 contentPadding = PaddingValues(4.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 itemsIndexed(dataList) { index, data ->
+                    val isSelected = data == currentData
                     SelectDialogItem(
                         modifier = Modifier.ifElse(
                             index == max(0, dataList.indexOf(currentData)),
                             Modifier.focusOnLaunchedSaveable(),
                         ),
                         text = dataText(data),
+                        isSelected = isSelected,
                         onSelected = { onDataSelected(data) },
                     )
                 }
@@ -80,29 +87,47 @@ fun <T> SelectDialog(
 private fun SelectDialogItem(
     modifier: Modifier = Modifier,
     text: String,
+    isSelected: Boolean = false,
     onSelected: () -> Unit = {},
 ) {
+    val itemShape = remember { RoundedCornerShape(14.dp) }
+
     Card(
         onClick = {},
         modifier = modifier
             .handleKeyEvents(onSelect = onSelected),
+        shape = CardDefaults.shape(shape = itemShape),
         colors = CardDefaults.colors(
-            containerColor = MaterialTheme.colors.surfaceContainerHigh,
-            focusedContainerColor = MaterialTheme.colorScheme.onSurface,
+            containerColor = if (isSelected) {
+                Color.White.copy(alpha = 0.16f)
+            } else {
+                Color.White.copy(alpha = 0.08f)
+            },
+            contentColor = Color.White,
+            focusedContainerColor = Color.White.copy(alpha = 0.94f),
+            focusedContentColor = Color.Black,
         ),
         border = CardDefaults.border(
+            border = Border(
+                border = LiquidGlass.borderStroke(width = 1.dp, selected = isSelected),
+                shape = itemShape,
+            ),
             focusedBorder = Border(
-                border = BorderStroke(width = 1.dp, color = MaterialTheme.colorScheme.onSurface),
+                border = LiquidGlass.borderStroke(width = 1.5.dp, focused = true),
+                shape = itemShape,
             ),
         ),
     ) {
         Text(
             text = text,
             style = MaterialTheme.typography.bodyMedium,
+            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
             textAlign = TextAlign.Center,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(vertical = 6.dp, horizontal = 12.dp),
+                .padding(vertical = 8.dp, horizontal = 12.dp),
         )
     }
 }
