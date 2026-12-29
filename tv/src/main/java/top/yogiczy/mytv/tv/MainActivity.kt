@@ -12,8 +12,10 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.tv.material3.Surface
+import top.yogiczy.mytv.tv.dlna.DlnaReceiverServer
 import top.yogiczy.mytv.tv.ui.App
 import top.yogiczy.mytv.tv.ui.theme.MyTVTheme
+import top.yogiczy.mytv.tv.ui.utils.Configs
 import top.yogiczy.mytv.tv.utlis.HttpServer
 import top.yogiczy.mytv.tv.utlis.TvboxProxyServer
 import kotlin.system.exitProcess
@@ -55,9 +57,13 @@ class MainActivity : ComponentActivity() {
         }
         HttpServer.start(applicationContext)
         TvboxProxyServer.start()
+        if (Configs.dlnaCastEnable) {
+            DlnaReceiverServer.start(applicationContext)
+        }
     }
 
     override fun onDestroy() {
+        DlnaReceiverServer.stop()
         HttpServer.remoteKeyDispatcher = null
         super.onDestroy()
     }

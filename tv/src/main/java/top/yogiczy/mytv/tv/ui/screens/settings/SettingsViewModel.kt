@@ -155,6 +155,22 @@ class SettingsViewModel : ViewModel() {
             Configs.networkDohEnable = value
         }
 
+    private var _dlnaCastEnable by mutableStateOf(Configs.dlnaCastEnable)
+    var dlnaCastEnable: Boolean
+        get() = _dlnaCastEnable
+        set(value) {
+            _dlnaCastEnable = value
+            Configs.dlnaCastEnable = value
+        }
+
+    private var _dlnaDeviceName by mutableStateOf(Configs.dlnaDeviceName)
+    var dlnaDeviceName: String
+        get() = _dlnaDeviceName
+        set(value) {
+            _dlnaDeviceName = value
+            Configs.dlnaDeviceName = value
+        }
+
     private var _iptvLastChannelIdx by mutableIntStateOf(Configs.iptvLastChannelIdx)
     var iptvLastChannelIdx: Int
         get() = _iptvLastChannelIdx
@@ -470,6 +486,8 @@ class SettingsViewModel : ViewModel() {
         _vodFavoriteList = Configs.vodFavoriteList
         _vodSearchHistory = Configs.vodSearchHistory
         _networkDohEnable = Configs.networkDohEnable
+        _dlnaCastEnable = Configs.dlnaCastEnable
+        _dlnaDeviceName = Configs.dlnaDeviceName
         _iptvLastChannelIdx = Configs.iptvLastChannelIdx
         _iptvChannelChangeFlip = Configs.iptvChannelChangeFlip
         _iptvSourceCacheTime = Configs.iptvSourceCacheTime

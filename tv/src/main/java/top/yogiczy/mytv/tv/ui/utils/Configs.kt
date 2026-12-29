@@ -13,6 +13,7 @@ import top.yogiczy.mytv.core.data.network.DohDns
 import top.yogiczy.mytv.core.data.utils.Constants
 import top.yogiczy.mytv.core.data.utils.SP
 import top.yogiczy.mytv.tv.ui.screens.videoplayer.VideoPlayerDisplayMode
+import java.util.UUID
 
 /**
  * 应用配置
@@ -37,6 +38,15 @@ object Configs {
 
         /** DNS-over-HTTPS 加密解析开关 */
         NETWORK_DOH_ENABLE,
+
+        /** 允许 DLNA 投屏接收 */
+        DLNA_CAST_ENABLE,
+
+        /** DLNA 投屏设备名称 */
+        DLNA_DEVICE_NAME,
+
+        /** DLNA 投屏设备持久化 UDN */
+        DLNA_DEVICE_UDN,
 
         /** ==================== 调式 ==================== */
         /** 显示fps */
@@ -226,6 +236,30 @@ object Configs {
         set(value) {
             SP.putBoolean(KEY.NETWORK_DOH_ENABLE.name, value)
             DohDns.enabled = value
+        }
+
+    /** 允许 DLNA / UPnP 投屏接收 */
+    var dlnaCastEnable: Boolean
+        get() = SP.getBoolean(KEY.DLNA_CAST_ENABLE.name, true)
+        set(value) = SP.putBoolean(KEY.DLNA_CAST_ENABLE.name, value)
+
+    /** DLNA 投屏设备显示名称 */
+    var dlnaDeviceName: String
+        get() = SP.getString(KEY.DLNA_DEVICE_NAME.name, "我的电视").trim().ifEmpty { "我的电视" }
+        set(value) = SP.putString(KEY.DLNA_DEVICE_NAME.name, value.trim().ifEmpty { "我的电视" })
+
+    /** DLNA 投屏设备持久化 UDN (UUID) */
+    var dlnaDeviceUdn: String
+        get() {
+            val existing = SP.getString(KEY.DLNA_DEVICE_UDN.name, "").trim()
+            if (existing.isNotEmpty()) return existing
+            val generated = UUID.randomUUID().toString()
+            SP.putString(KEY.DLNA_DEVICE_UDN.name, generated)
+            return generated
+        }
+        set(value) {
+            val trimmed = value.trim()
+            if (trimmed.isNotEmpty()) SP.putString(KEY.DLNA_DEVICE_UDN.name, trimmed)
         }
 
     /** ==================== 调式 ==================== */

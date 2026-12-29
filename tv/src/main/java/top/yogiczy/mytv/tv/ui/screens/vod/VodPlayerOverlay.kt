@@ -110,6 +110,9 @@ import top.yogiczy.mytv.core.data.entities.vod.VodHistoryItem
 import top.yogiczy.mytv.core.data.entities.vod.VodPlayLine
 import top.yogiczy.mytv.core.data.entities.vod.VodSubtitle
 import top.yogiczy.mytv.core.data.repositories.vod.VodRepository
+import top.yogiczy.mytv.tv.dlna.DlnaBridge
+import top.yogiczy.mytv.tv.dlna.DlnaControlEvent
+import top.yogiczy.mytv.tv.dlna.DlnaPlaybackState
 import top.yogiczy.mytv.tv.ui.material.CircularProgressIndicator
 import top.yogiczy.mytv.tv.ui.material.Drawer
 import top.yogiczy.mytv.tv.ui.material.DrawerPosition
@@ -236,6 +239,24 @@ internal fun VodPlayerOverlay(
             .setLoadControl(Media3VideoPlayer.buildVodLoadControl())
             .build()
             .apply { playWhenReady = true }
+    }
+
+    fun publishDlnaState(overrideState: String? = null) {
+        val state = overrideState ?: when {
+            isResolving || exoPlayer.playbackState == Player.STATE_BUFFERING -> "TRANSITIONING"
+            exoPlayer.playbackState == Player.STATE_ENDED || exoPlayer.playbackState == Player.STATE_IDLE -> "STOPPED"
+            exoPlayer.isPlaying || exoPlayer.playWhenReady -> "PLAYING"
+            else -> "PAUSED_PLAYBACK"
+        }
+        val epName = episode?.name?.takeIf { it.isNotBlank() && it != playback.detail.name }
+        val displayTitle = if (epName != null) "${playback.detail.name} · $epName" else playback.detail.name
+        DlnaBridge.playbackState = DlnaPlaybackState(
+            state = state,
+            positionMs = exoPlayer.currentPosition.coerceAtLeast(0L),
+            durationMs = exoPlayer.duration.coerceAtLeast(0L),
+            uri = activePlayUrl.ifBlank { episode?.url.orEmpty() },
+            title = displayTitle,
+        )
     }
 
     fun inferSubtitleMimeType(sub: VodSubtitle): String {
@@ -453,6 +474,13 @@ internal fun VodPlayerOverlay(
         val listener = object : Player.Listener {
             override fun onIsPlayingChanged(playing: Boolean) {
                 isPlaying = playing
+                publishDlnaState(
+                    when {
+                        playing -> "PLAYING"
+                        exoPlayer.playbackState == Player.STATE_READY -> "PAUSED_PLAYBACK"
+                        else -> null
+                    }
+                )
             }
 
             override fun onVideoSizeChanged(videoSize: VideoSize) {
@@ -553,6 +581,7 @@ internal fun VodPlayerOverlay(
                         nextEpCountdownSec = 5
                     }
                 }
+                publishDlnaState()
             }
 
             override fun onPlayerError(error: PlaybackException) {
@@ -607,6 +636,7 @@ internal fun VodPlayerOverlay(
         onDispose {
             scrubCommitJob?.cancel()
             saveProgress()
+            DlnaBridge.playbackState = DlnaPlaybackState()
             exoPlayer.removeListener(listener)
             exoPlayer.release()
         }
@@ -703,6 +733,40 @@ internal fun VodPlayerOverlay(
         exoPlayer.setPlaybackSpeed(playbackSpeed)
     }
 
+    // 监听 DLNA 投屏远程播控指令（播放 / 暂停 / 拖动进度 / 停止）
+    LaunchedEffect(Unit) {
+        DlnaBridge.controlFlow.collect { ev ->
+            when (ev) {
+                DlnaControlEvent.Play -> {
+                    exoPlayer.play()
+                    osdResetToken++
+                    publishDlnaState("PLAYING")
+                }
+                DlnaControlEvent.Pause -> {
+                    exoPlayer.pause()
+                    osdResetToken++
+                    publishDlnaState("PAUSED_PLAYBACK")
+                }
+                is DlnaControlEvent.Seek -> {
+                    val clamped = if (durationMs > 0L) {
+                        ev.positionMs.coerceIn(0L, durationMs)
+                    } else {
+                        ev.positionMs.coerceAtLeast(0L)
+                    }
+                    exoPlayer.seekTo(clamped)
+                    currentPosMs = clamped
+                    osdResetToken++
+                    publishDlnaState()
+                }
+                DlnaControlEvent.Stop -> {
+                    saveProgress()
+                    DlnaBridge.playbackState = DlnaPlaybackState()
+                    onClose()
+                }
+            }
+        }
+    }
+
     // 每 1 秒刷新进度与缓冲条，提前 45 秒静默预加载下一集，每 6 秒保存断点，支持片尾倒计时连播
     LaunchedEffect(currentLineIdx, currentIdx, skipOutroSec) {
         var tick = 0
@@ -712,6 +776,7 @@ internal fun VodPlayerOverlay(
             currentPosMs = exoPlayer.currentPosition.coerceAtLeast(0L)
             bufferedPosMs = exoPlayer.bufferedPosition.coerceAtLeast(0L)
             durationMs = exoPlayer.duration.coerceAtLeast(0L)
+            publishDlnaState()
 
             val line = activeLine()
             val remainingMs = if (durationMs > 0L) (durationMs - currentPosMs).coerceAtLeast(0L) else 0L

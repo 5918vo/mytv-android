@@ -201,7 +201,7 @@ fun SettingsListItem(
                         .height(260.dp)
                         .padding(horizontal = 16.dp),
                 ) {
-                    SettingsCategoryPush()
+                    SettingsCategoryPush(showDlnaControls = false)
                 }
             }
         }

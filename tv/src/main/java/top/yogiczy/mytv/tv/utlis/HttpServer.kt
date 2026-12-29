@@ -31,6 +31,8 @@ import top.yogiczy.mytv.core.data.utils.Globals
 import top.yogiczy.mytv.core.data.utils.Loggable
 import top.yogiczy.mytv.core.data.utils.Logger
 import top.yogiczy.mytv.core.util.utils.ApkInstaller
+import top.yogiczy.mytv.tv.dlna.DlnaBridge
+import top.yogiczy.mytv.tv.dlna.DlnaReceiverServer
 import top.yogiczy.mytv.tv.ui.material.Snackbar
 import top.yogiczy.mytv.tv.ui.material.SnackbarType
 import top.yogiczy.mytv.tv.ui.screens.videoplayer.VideoPlayerDisplayMode
@@ -119,6 +121,10 @@ object HttpServer : Loggable() {
 
                 server.post("/api/remote/key") { request, response ->
                     handleRemoteKey(request, response, context)
+                }
+
+                server.post("/api/dlna/config") { request, response ->
+                    handleDlnaConfig(request, response, context)
                 }
 
                 server.post("/api/video-player-user-agent/push") { request, response ->
@@ -351,6 +357,10 @@ object HttpServer : Loggable() {
             .put("historyCount", Configs.vodHistoryList.size)
             .put("favoriteCount", Configs.vodFavoriteList.size)
             .put("networkDohEnable", Configs.networkDohEnable)
+            .put("dlnaCastEnable", Configs.dlnaCastEnable)
+            .put("dlnaDeviceName", Configs.dlnaDeviceName)
+            .put("dlnaRunning", DlnaBridge.isRunning)
+            .put("dlnaPort", DlnaBridge.listenPort)
 
         val historyArr = JSONArray()
         Configs.vodHistoryList.take(10).forEach { h ->
@@ -475,6 +485,52 @@ object HttpServer : Loggable() {
         wrapResponse(response).send("success")
     }
 
+    private fun handleDlnaConfig(
+        request: AsyncHttpServerRequest,
+        response: AsyncHttpServerResponse,
+        context: Context,
+    ) {
+        val body = runCatching { request.getBody<JSONObjectBody>()?.get() }.getOrNull()
+        if (body == null) {
+            wrapResponse(response).apply {
+                code(400)
+                setContentType("application/json")
+                send(JSONObject().put("error", "请求参数不能为空").toString())
+            }
+            return
+        }
+
+        val hadEnabled = body.has("enabled")
+        val hadName = body.has("name")
+        if (hadEnabled) {
+            Configs.dlnaCastEnable = body.optBoolean("enabled", Configs.dlnaCastEnable)
+        }
+        if (hadName) {
+            val newName = body.optString("name", "").trim()
+            if (newName.isNotEmpty()) {
+                Configs.dlnaDeviceName = newName
+            }
+        }
+
+        if (!Configs.dlnaCastEnable) {
+            DlnaReceiverServer.stop()
+        } else if (hadName || !DlnaBridge.isRunning) {
+            DlnaReceiverServer.restart(context)
+        }
+
+        val res = JSONObject()
+            .put("ok", true)
+            .put("dlnaCastEnable", Configs.dlnaCastEnable)
+            .put("dlnaDeviceName", Configs.dlnaDeviceName)
+            .put("dlnaRunning", DlnaBridge.isRunning)
+            .put("dlnaPort", DlnaBridge.listenPort)
+
+        wrapResponse(response).apply {
+            setContentType("application/json")
+            send(res.toString())
+        }
+    }
+
     private fun handleVideoPlayerUserAgentPush(
         request: AsyncHttpServerRequest,
         response: AsyncHttpServerResponse,
@@ -501,6 +557,8 @@ object HttpServer : Loggable() {
                         vodAutoPlayNext = Configs.vodAutoPlayNext,
                         vodContinueWatchingShow = Configs.vodContinueWatchingShow,
                         networkDohEnable = Configs.networkDohEnable,
+                        dlnaCastEnable = Configs.dlnaCastEnable,
+                        dlnaDeviceName = Configs.dlnaDeviceName,
                         debugShowFps = Configs.debugShowFps,
                         debugShowVideoPlayerMetadata = Configs.debugShowVideoPlayerMetadata,
                         debugShowLayoutGrids = Configs.debugShowLayoutGrids,
@@ -556,6 +614,8 @@ object HttpServer : Loggable() {
         Configs.vodAutoPlayNext = configs.vodAutoPlayNext
         Configs.vodContinueWatchingShow = configs.vodContinueWatchingShow
         Configs.networkDohEnable = configs.networkDohEnable
+        Configs.dlnaCastEnable = configs.dlnaCastEnable
+        Configs.dlnaDeviceName = configs.dlnaDeviceName
         Configs.debugShowFps = configs.debugShowFps
         Configs.debugShowVideoPlayerMetadata = configs.debugShowVideoPlayerMetadata
         Configs.debugShowLayoutGrids = configs.debugShowLayoutGrids
@@ -700,6 +760,8 @@ private data class AllSettings(
     val vodAutoPlayNext: Boolean = true,
     val vodContinueWatchingShow: Boolean = true,
     val networkDohEnable: Boolean = true,
+    val dlnaCastEnable: Boolean = true,
+    val dlnaDeviceName: String = "我的电视",
     val debugShowFps: Boolean = false,
     val debugShowVideoPlayerMetadata: Boolean = false,
     val debugShowLayoutGrids: Boolean = false,

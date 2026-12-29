@@ -1432,6 +1432,53 @@
 
                     <!-- Tab 4: 更多 -->
                     <main v-else-if="tabActive === 'more'" class="section-stack">
+                        <!-- DLNA Cast Receiver Settings -->
+                        <section class="glass-card glass-card--featured">
+                            <div class="card-header">
+                                <div class="card-title-wrap">
+                                    <span class="card-icon">
+                                        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                                            stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                            <path d="M2 8V6a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-6" />
+                                            <path d="M2 12a9 9 0 0 1 8 8" />
+                                            <path d="M2 16a5 5 0 0 1 4 4" />
+                                            <line x1="2" y1="20" x2="2.01" y2="20" />
+                                        </svg>
+                                    </span>
+                                    <div>
+                                        <div class="card-title">DLNA 投屏接收</div>
+                                        <div class="card-subtitle">支持 B站 / 爱优腾 / 芒果TV / 手机相册 等直接投屏</div>
+                                    </div>
+                                </div>
+                                <span class="mini-badge"
+                                    :class="vodState && vodState.dlnaRunning ? 'mini-badge--ok' : 'mini-badge--neutral'">
+                                    {{ vodState && vodState.dlnaRunning ? `运行中 :${vodState.dlnaPort}` : (vodState && vodState.dlnaCastEnable ? '启动中' : '已关闭') }}
+                                </span>
+                            </div>
+
+                            <div class="field-group">
+                                <div class="field-block">
+                                    <label class="field-label">投屏设备名称</label>
+                                    <div class="glass-input-row">
+                                        <div class="glass-input-wrap">
+                                            <input class="glass-input" type="text" v-model="dlnaDeviceNameInput"
+                                                placeholder="我的电视" @keyup.enter="saveDlnaName" />
+                                        </div>
+                                        <button type="button" class="pill-btn pill-btn--primary" @click="saveDlnaName">
+                                            保存名称
+                                        </button>
+                                    </div>
+                                </div>
+                                <div class="actions-row">
+                                    <button type="button" class="pill-btn"
+                                        :class="vodState && vodState.dlnaCastEnable ? 'pill-btn--ghost' : 'pill-btn--success'"
+                                        @click="toggleDlnaEnabled">
+                                        {{ vodState && vodState.dlnaCastEnable ? '关闭 DLNA 投屏' : '开启 DLNA 投屏' }}
+                                    </button>
+                                </div>
+                            </div>
+                        </section>
+
                         <!-- Cache & Quick Maintenance -->
                         <section class="glass-card">
                             <div class="card-header">
@@ -1767,7 +1814,11 @@
 
                 async function refreshVodState() {
                     try {
-                        vodState.value = await (await requestApi('/api/vod/state')).json()
+                        const st = await (await requestApi('/api/vod/state')).json()
+                        vodState.value = st
+                        if (st && st.dlnaDeviceName) {
+                            dlnaDeviceNameInput.value = st.dlnaDeviceName
+                        }
                     } catch (_) { }
                 }
 
@@ -1878,6 +1929,46 @@
                         vant.showSuccessToast(mode === 'vod' ? '已切换至点播' : '已切换至直播')
                     } catch (e) {
                         vant.showFailToast(e.message || '切换模式失败')
+                        console.error(e)
+                    }
+                }
+
+                // DLNA Receiver Config
+                const dlnaDeviceNameInput = ref('我的电视')
+                async function toggleDlnaEnabled() {
+                    const nextEnabled = !(vodState.value && vodState.value.dlnaCastEnable)
+                    try {
+                        vant.showLoadingToast({ message: nextEnabled ? '开启 DLNA…' : '关闭 DLNA…', forbidClick: true, duration: 0 })
+                        await requestApi('/api/dlna/config', {
+                            method: 'POST',
+                            body: JSON.stringify({ enabled: nextEnabled }),
+                            headers: { 'Content-Type': 'application/json' }
+                        })
+                        setTimeout(() => refreshVodState(), 450)
+                        vant.showSuccessToast(nextEnabled ? '已开启 DLNA 投屏' : '已关闭 DLNA 投屏')
+                    } catch (e) {
+                        vant.showFailToast(e.message || '更新 DLNA 状态失败')
+                        console.error(e)
+                    }
+                }
+
+                async function saveDlnaName() {
+                    const name = dlnaDeviceNameInput.value.trim()
+                    if (!name) {
+                        vant.showFailToast('设备名称不能为空')
+                        return
+                    }
+                    try {
+                        vant.showLoadingToast({ message: '更新设备名…', forbidClick: true, duration: 0 })
+                        await requestApi('/api/dlna/config', {
+                            method: 'POST',
+                            body: JSON.stringify({ name }),
+                            headers: { 'Content-Type': 'application/json' }
+                        })
+                        setTimeout(() => refreshVodState(), 450)
+                        vant.showSuccessToast(`投屏名已设为：${name}`)
+                    } catch (e) {
+                        vant.showFailToast(e.message || '保存设备名失败')
                         console.error(e)
                     }
                 }
@@ -2178,6 +2269,9 @@
                     remoteFeedback,
                     sendRemoteKey,
                     switchAppMode,
+                    dlnaDeviceNameInput,
+                    toggleDlnaEnabled,
+                    saveDlnaName,
                     clearVodCache,
                     pushVodSource,
                     iptvSource,

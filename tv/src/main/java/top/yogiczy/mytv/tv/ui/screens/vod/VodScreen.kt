@@ -38,12 +38,14 @@ import androidx.compose.material.icons.filled.Tune
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -150,6 +152,7 @@ fun VodScreen(
     var returnDrawerAfterDetail by remember { mutableStateOf<String?>(null) }
     var openedFromContinueWatching by remember { mutableStateOf(false) }
     var pendingFocusContinueWatching by remember { mutableStateOf(false) }
+    var initialTopBarFocused by remember { mutableStateOf(false) }
     var drawerOpenedFrom by remember { mutableStateOf<String?>(null) }
     var vodToastMessage by remember { mutableStateOf<String?>(null) }
     var showSourceDrawer by remember { mutableStateOf(false) }
@@ -710,43 +713,47 @@ fun VodScreen(
         }
     }
 
-    // 正在播放点播视频时全屏接管
+    // 正在播放点播视频时全屏接管（key 保证连续 DLNA/网页投屏新视频时干净重建播放器状态）
     val playback = activePlayback
     if (playback != null) {
-        VodPlayerOverlay(
-            playback = playback,
-            vodConfig = vodConfig,
-            onHistoryUpdated = { refreshValidHistory() },
-            onLineChanged = { activeLineIdx = it },
-            onSearchOtherSources = {
-                val targetName = playback.detail.name
-                val excludeKey = playback.site.key
-                activePlayback = null
-                activeDetail = null
-                openedFromContinueWatching = false
-                refreshValidHistory()
-                openSearch(
-                    keyword = targetName,
-                    excludeSiteKey = excludeKey,
-                    autoSearch = true,
-                    openedFrom = "search",
-                )
-            },
-            onClose = {
-                activePlayback = null
-                refreshValidHistory()
-                if (activeDetail == null && returnDrawerAfterDetail != null) {
-                    val target = returnDrawerAfterDetail
-                    returnDrawerAfterDetail = null
+        key(playback.detail.id, playback.site.key) {
+            VodPlayerOverlay(
+                playback = playback,
+                vodConfig = vodConfig,
+                onHistoryUpdated = { refreshValidHistory() },
+                onLineChanged = { activeLineIdx = it },
+                onSearchOtherSources = {
+                    val targetName = playback.detail.name
+                    val excludeKey = playback.site.key
+                    activePlayback = null
+                    activeDetail = null
                     openedFromContinueWatching = false
-                    restoreDrawer(target)
-                } else if (activeDetail == null && openedFromContinueWatching) {
-                    openedFromContinueWatching = false
-                    lastFocusedContinueIdx = 0
-                    pendingFocusContinueWatching = true
-                }
-            },
-        )
+                    refreshValidHistory()
+                    openSearch(
+                        keyword = targetName,
+                        excludeSiteKey = excludeKey,
+                        autoSearch = true,
+                        openedFrom = "search",
+                    )
+                },
+                onClose = {
+                    activePlayback = null
+                    refreshValidHistory()
+                    if (activeDetail == null && returnDrawerAfterDetail != null) {
+                        val target = returnDrawerAfterDetail
+                        returnDrawerAfterDetail = null
+                        openedFromContinueWatching = false
+                        restoreDrawer(target)
+                    } else if (activeDetail == null && openedFromContinueWatching) {
+                        openedFromContinueWatching = false
+                        lastFocusedContinueIdx = 0
+                        pendingFocusContinueWatching = true
+                    } else if (activeDetail == null) {
+                        initialTopBarFocused = false
+                    }
+                },
+            )
+        }
         return
     }
 
@@ -768,17 +775,56 @@ fun VodScreen(
         }
     }
 
-    LaunchedEffect(pendingFocusContinueWatching, isDetailVisible, anyDrawerOpen, continueWatchingItems.size) {
-        if (pendingFocusContinueWatching && !isDetailVisible && !anyDrawerOpen) {
-            pendingFocusContinueWatching = false
-            delay(40)
-            if (continueWatchingItems.isNotEmpty() && !isLoading) {
-                focusContentStart()
-            } else if (items.isNotEmpty() && !isLoading) {
+    // 首次进入点播聚焦顶部站点选择；从「继续观看」返回时等待 LazyVerticalGrid 挂载完成再精准聚焦到对应卡片
+    LaunchedEffect(
+        currentSite != null,
+        pendingFocusContinueWatching,
+        isDetailVisible,
+        anyDrawerOpen,
+        isLoading,
+        continueWatchingItems.size,
+    ) {
+        if (isDetailVisible || anyDrawerOpen) return@LaunchedEffect
+        if (pendingFocusContinueWatching) {
+            if (isLoading) return@LaunchedEffect
+            withFrameNanos { }
+            withFrameNanos { }
+            if (continueWatchingItems.isNotEmpty()) {
+                if (posterGridState.firstVisibleItemIndex > 0 &&
+                    posterGridState.layoutInfo.totalItemsCount > 0
+                ) {
+                    posterGridState.scrollToItem(0)
+                    withFrameNanos { }
+                }
+                val target = lastFocusedContinueIdx.coerceIn(0, continueRequesters.lastIndex)
+                var focused = false
+                repeat(6) {
+                    if (!focused) {
+                        val req = continueRequesters.getOrNull(target)
+                        if (req != null) {
+                            try {
+                                req.requestFocus()
+                                focused = true
+                            } catch (_: Throwable) {
+                                withFrameNanos { }
+                            }
+                        } else {
+                            withFrameNanos { }
+                        }
+                    }
+                }
+                if (!focused) focusContinueWatchingBand()
+            } else if (items.isNotEmpty()) {
                 focusPosterGrid()
             } else {
                 focusTopBar()
             }
+            pendingFocusContinueWatching = false
+            initialTopBarFocused = true
+        } else if (!initialTopBarFocused && currentSite != null) {
+            initialTopBarFocused = true
+            withFrameNanos { }
+            siteSelectorRequester.saveRequestFocus()
         }
     }
 
@@ -907,7 +953,6 @@ fun VodScreen(
                             siteCount = sites.size,
                             modifier = Modifier
                                 .focusRequester(siteSelectorRequester)
-                                .then(if (!pendingFocusContinueWatching) Modifier.focusOnLaunched() else Modifier)
                                 .onPreviewKeyEvent { ev ->
                                     if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                                     when (ev.key) {
