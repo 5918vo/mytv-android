@@ -22,18 +22,22 @@ import java.util.concurrent.TimeUnit
 
 const val BILIBILI_DESKTOP_UA =
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
-const val BILIBILI_REFERER = "https://www.bilibili.com"
+const val BILIBILI_REFERER = "https://www.bilibili.com/"
+const val BILIBILI_ORIGIN = "https://www.bilibili.com"
 
-private val bilibiliHostSuffixes = listOf(
+private val bilibiliHostHints = listOf(
     "bilivideo.com",
     "bilivideo.cn",
     "hdslb.com",
     "bilibili.com",
     "b23.tv",
+    "mountaintoys",
+    "mcdn",
+    "szbdyd",
 )
 
 /**
- * 为直链投屏或 DLNA 播放地址自动补全必要请求头（如 B站 CDN 防盗链 Referer / Desktop UA）。
+ * 为直链投屏或 DLNA 播放地址自动补全必要请求头（如 B站 CDN 防盗链 Referer / Origin / Desktop UA）。
  */
 fun buildDirectPlayHeaders(
     url: String,
@@ -46,13 +50,16 @@ fun buildDirectPlayHeaders(
 
     val host = runCatching { URI(url.trim()).host?.lowercase().orEmpty() }.getOrDefault("")
     val lowerUrl = url.lowercase()
-    val isBilibili = bilibiliHostSuffixes.any { suffix ->
-        host == suffix || host.endsWith(".$suffix") || lowerUrl.contains(suffix)
+    val isBilibili = lowerUrl.contains("/upgcxcode/") || bilibiliHostHints.any { hint ->
+        host.contains(hint) || lowerUrl.contains(hint)
     }
 
     if (isBilibili) {
         if (result.keys.none { it.equals("Referer", ignoreCase = true) }) {
             result["Referer"] = BILIBILI_REFERER
+        }
+        if (result.keys.none { it.equals("Origin", ignoreCase = true) }) {
+            result["Origin"] = BILIBILI_ORIGIN
         }
         if (result.keys.none { it.equals("User-Agent", ignoreCase = true) }) {
             result["User-Agent"] = BILIBILI_DESKTOP_UA
@@ -93,6 +100,8 @@ object BilibiliCastResolver : Loggable() {
     private val bvidRegex = Regex("BV[0-9A-Za-z]{10}")
     private val aidRegex = Regex("(?i)(?:^|[\\s/?&#])av(\\d{2,})(?:$|[\\s/?&#])")
     private val pageParamRegex = Regex("[?&]p=(\\d+)", RegexOption.IGNORE_CASE)
+    private val upgcxCidRegex = Regex("/upgcxcode/[^/]+/[^/]+/(\\d+)/", RegexOption.IGNORE_CASE)
+    private val queryCidRegex = Regex("[?&]cid=(\\d+)", RegexOption.IGNORE_CASE)
 
     private val client = OkHttpClient.Builder()
         .dns(DohDns)
@@ -100,6 +109,18 @@ object BilibiliCastResolver : Loggable() {
         .readTimeout(10, TimeUnit.SECONDS)
         .followRedirects(true)
         .followSslRedirects(true)
+        .build()
+
+    private val fastHistoryClient = client.newBuilder()
+        .connectTimeout(3, TimeUnit.SECONDS)
+        .readTimeout(3, TimeUnit.SECONDS)
+        .callTimeout(3_500L, TimeUnit.MILLISECONDS)
+        .build()
+
+    private val probeClient = client.newBuilder()
+        .connectTimeout(2, TimeUnit.SECONDS)
+        .readTimeout(2, TimeUnit.SECONDS)
+        .callTimeout(2_500L, TimeUnit.MILLISECONDS)
         .build()
 
     private val json = Json {
@@ -143,7 +164,7 @@ object BilibiliCastResolver : Loggable() {
             .url("https://passport.bilibili.com/x/passport-login/web/qrcode/poll?qrcode_key=$key")
             .header("User-Agent", BILIBILI_DESKTOP_UA)
             .header("Referer", BILIBILI_REFERER)
-            .header("Origin", BILIBILI_REFERER)
+            .header("Origin", BILIBILI_ORIGIN)
             .get()
             .build()
 
@@ -227,6 +248,139 @@ object BilibiliCastResolver : Loggable() {
 
     suspend fun resolve(input: String): VodDirectPlayRequest = resolveDetailed(input).request
 
+    fun isBilibiliDlnaUri(uri: String): Boolean {
+        val lower = uri.lowercase()
+        return lower.contains("/upgcxcode/") ||
+            lower.contains("bilivideo") ||
+            lower.contains("proj_source=bilibili")
+    }
+
+    /**
+     * 当用户通过 B站 App 正常点击「TV 投屏」发来受限画质（360P/720P）的 DLNA 链接时：
+     * 若电视端已登录 B站账号，从 `/upgcxcode/<xx>/<yy>/<cid>/` 提取精确 `cid`，
+     * 查最近播放历史 `/x/web-interface/history/cursor?ps=20` 反查对应 `(bvid, cid)`，
+     * 并自动升级为真 1080P+ / 4K DASH 流（失败或未命中时返回 `null` 无缝回退原链接）。
+     */
+    suspend fun tryUpgradeDlnaUrl(dlnaUri: String, title: String): VodDirectPlayRequest? =
+        withContext(Dispatchers.IO) {
+            val cookie = Configs.bilibiliCookie
+            if (cookie.isBlank() || !isBilibiliDlnaUri(dlnaUri)) return@withContext null
+
+            runCatching {
+                val cid = upgcxCidRegex.find(dlnaUri)?.groupValues?.getOrNull(1)?.toLongOrNull()
+                    ?: queryCidRegex.find(dlnaUri)?.groupValues?.getOrNull(1)?.toLongOrNull()
+                val directBvid = bvidRegex.find(dlnaUri)?.value
+
+                // 若 URL 自身已同时包含 bvid 与 cid，直接升级无需查历史
+                if (directBvid != null && cid != null && cid > 0L) {
+                    val upgraded = resolveStreamsForCid(
+                        idParam = "bvid=$directBvid",
+                        cid = cid,
+                        fullTitle = title.ifBlank { directBvid },
+                        cookie = cookie,
+                    )
+                    return@runCatching upgraded.request
+                }
+
+                // 调用最近播放历史接口（3s 快速超时）匹配精确 cid（兜底按片名匹配）
+                val historyRoot = fetchBilibiliJson(
+                    url = "https://api.bilibili.com/x/web-interface/history/cursor?ps=20",
+                    cookie = cookie,
+                    httpClient = fastHistoryClient,
+                )
+                if ((historyRoot.intOrNull("code") ?: -1) != 0) return@runCatching null
+                val list = (historyRoot["data"] as? JsonObject)?.get("list") as? JsonArray
+                    ?: return@runCatching null
+
+                val items = list.mapNotNull { it as? JsonObject }
+                if (items.isEmpty()) return@runCatching null
+
+                val matchedByCid = if (cid != null && cid > 0L) {
+                    items.firstOrNull { item ->
+                        val hist = item["history"] as? JsonObject
+                        (hist?.longOrNull("cid") ?: 0L) == cid
+                    }
+                } else null
+
+                val cleanTitle = title.trim()
+                val isGenericTitle = cleanTitle.isEmpty() ||
+                    cleanTitle == "DLNA 投屏视频" ||
+                    cleanTitle.startsWith("http", ignoreCase = true)
+
+                val matched = matchedByCid ?: if (!isGenericTitle) {
+                    items.firstOrNull { item ->
+                        val hTitle = item.str("title")
+                        val hPart = (item["history"] as? JsonObject)?.str("part").orEmpty()
+                        (hTitle.isNotEmpty() && (
+                            hTitle.equals(cleanTitle, ignoreCase = true) ||
+                                hTitle.contains(cleanTitle, ignoreCase = true) ||
+                                cleanTitle.contains(hTitle, ignoreCase = true)
+                            )) || (hPart.isNotEmpty() && hPart.equals(cleanTitle, ignoreCase = true))
+                    }
+                } else null
+
+                if (matched == null) {
+                    log.d("DLNA B站历史未命中: cid=$cid, title=$title")
+                    return@runCatching null
+                }
+
+                val hist = matched["history"] as? JsonObject ?: return@runCatching null
+                val resolvedCid = if (cid != null && cid > 0L) cid else (hist.longOrNull("cid") ?: 0L)
+                if (resolvedCid <= 0L) return@runCatching null
+
+                val hBvid = hist.str("bvid")
+                val hOid = hist.longOrNull("oid") ?: 0L
+                val hEpid = hist.longOrNull("epid") ?: 0L
+                val business = hist.str("business")
+                val matchedTitle = matched.str("title").ifBlank { cleanTitle.ifBlank { "B站视频" } }
+                val hPart = hist.str("part")
+                val fullTitle = if (hPart.isNotBlank() && !matchedTitle.contains(hPart)) {
+                    "$matchedTitle · $hPart"
+                } else {
+                    matchedTitle
+                }
+
+                if (hBvid.isNotEmpty()) {
+                    return@runCatching resolveStreamsForCid(
+                        idParam = "bvid=$hBvid",
+                        cid = resolvedCid,
+                        fullTitle = fullTitle,
+                        cookie = cookie,
+                    ).request
+                }
+                if (business.equals("pgc", ignoreCase = true) && hEpid > 0L) {
+                    val pgcDash = queryPgcDash(
+                        "https://api.bilibili.com/pgc/player/web/playurl?ep_id=$hEpid&cid=$resolvedCid&qn=120&fnval=16&fourk=1",
+                        cookie,
+                    )
+                    if (pgcDash != null) {
+                        val baseQ = qualityToLabel(pgcDash.quality)
+                        val qLabel = if (pgcDash.width > 0 && pgcDash.height > 0) {
+                            "$baseQ ${pgcDash.width}x${pgcDash.height}"
+                        } else baseQ
+                        log.i("DLNA 自动升级 B站番剧画质: $fullTitle [$qLabel]")
+                        return@runCatching VodDirectPlayRequest(
+                            url = pgcDash.videoUrl,
+                            title = "$fullTitle [$qLabel]",
+                            headers = buildDirectPlayHeaders(pgcDash.videoUrl),
+                            audioUrl = pgcDash.audioUrl,
+                        )
+                    }
+                }
+                if (hOid > 0L) {
+                    return@runCatching resolveStreamsForCid(
+                        idParam = "aid=$hOid",
+                        cid = resolvedCid,
+                        fullTitle = fullTitle,
+                        cookie = cookie,
+                    ).request
+                }
+                null
+            }.onFailure { ex ->
+                log.w("DLNA B站画质自动升级跳过: ${ex.message}")
+            }.getOrNull()
+        }
+
     suspend fun resolveDetailed(input: String): BilibiliResolveResult = withContext(Dispatchers.IO) {
         val rawText = input.trim()
         if (rawText.isEmpty()) throw IOException("请输入 B站链接或 BV 号")
@@ -285,7 +439,21 @@ object BilibiliCastResolver : Loggable() {
         }
 
         val idParam = if (resolvedBvid.isNotEmpty()) "bvid=$resolvedBvid" else "aid=$aid"
+        resolveStreamsForCid(
+            idParam = idParam,
+            cid = cid,
+            fullTitle = fullTitle,
+            cookie = cookie,
+        )
+    }
 
+    private fun resolveStreamsForCid(
+        idParam: String,
+        cid: Long,
+        fullTitle: String,
+        cookie: String,
+    ): BilibiliResolveResult {
+        val isLoggedIn = cookie.isNotBlank()
         var best: StreamCandidate? = null
 
         if (isLoggedIn) {
@@ -340,8 +508,12 @@ object BilibiliCastResolver : Loggable() {
         }
         val headers = buildDirectPlayHeaders(picked.videoUrl)
 
-        log.i("B站解析成功: $fullTitle [$qualityLabel] qn=${picked.quality} codec=${picked.codecId} dash=${picked.audioUrl.isNotEmpty()} loggedIn=$isLoggedIn")
-        BilibiliResolveResult(
+        val videoHost = runCatching { URI(picked.videoUrl).host.orEmpty() }.getOrDefault("")
+        val audioHost = if (picked.audioUrl.isNotEmpty()) {
+            runCatching { URI(picked.audioUrl).host.orEmpty() }.getOrDefault("")
+        } else "none"
+        log.i("B站解析成功: $fullTitle [$qualityLabel] qn=${picked.quality} codec=${picked.codecId} videoHost=$videoHost audioHost=$audioHost dash=${picked.audioUrl.isNotEmpty()} loggedIn=$isLoggedIn")
+        return BilibiliResolveResult(
             request = VodDirectPlayRequest(
                 url = picked.videoUrl,
                 title = "$fullTitle [$qualityLabel]",
@@ -372,12 +544,8 @@ object BilibiliCastResolver : Loggable() {
             val qn = data.intOrNull("quality") ?: 0
             val durl = data["durl"] as? JsonArray ?: return null
             val first = durl.firstOrNull() as? JsonObject ?: return null
-            val streamUrl = first.str("url").ifEmpty {
-                (first["backup_url"] as? JsonArray)
-                    ?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.trim() }
-                    ?.firstOrNull { it.startsWith("http", ignoreCase = true) }
-                    .orEmpty()
-            }
+            val candidates = collectSortedBiliCdnUrls(first)
+            val streamUrl = probePlayableUrl(candidates) ?: candidates.firstOrNull().orEmpty()
             if (streamUrl.startsWith("http", ignoreCase = true)) {
                 StreamCandidate(videoUrl = streamUrl, quality = qn)
             } else null
@@ -389,49 +557,150 @@ object BilibiliCastResolver : Loggable() {
             val root = fetchBilibiliJson(url, cookie)
             if ((root.intOrNull("code") ?: -1) != 0) return null
             val data = root["data"] as? JsonObject ?: return null
-            val dash = data["dash"] as? JsonObject ?: return null
-            val videos = (dash["video"] as? JsonArray)?.mapNotNull { it as? JsonObject }
-                ?.filter { (it.intOrNull("id") ?: 0) <= 120 }
-                .orEmpty()
-            if (videos.isEmpty()) return null
-
-            // 最高清晰度优先；同清晰度优先 H.264/AVC (7)，其次 HEVC (12) 以兼容 4K，最后其他编码（如 AV1 13）
-            val maxId = videos.maxOf { it.intOrNull("id") ?: 0 }
-            val topTier = videos.filter { (it.intOrNull("id") ?: 0) == maxId }
-            val chosenVideo = topTier.firstOrNull { (it.intOrNull("codecid") ?: 0) == 7 }
-                ?: topTier.firstOrNull { (it.intOrNull("codecid") ?: 0) == 12 }
-                ?: topTier.firstOrNull()
-                ?: return null
-
-            val videoUrl = extractDashUrl(chosenVideo)
-            if (!videoUrl.startsWith("http", ignoreCase = true)) return null
-            val qn = chosenVideo.intOrNull("id") ?: (data.intOrNull("quality") ?: 0)
-            val width = chosenVideo.intOrNull("width") ?: 0
-            val height = chosenVideo.intOrNull("height") ?: 0
-            val codecId = chosenVideo.intOrNull("codecid") ?: 0
-
-            val audios = (dash["audio"] as? JsonArray)?.mapNotNull { it as? JsonObject }.orEmpty()
-            val chosenAudio = audios.maxByOrNull { it.intOrNull("id") ?: 0 }
-            val audioUrl = chosenAudio?.let { extractDashUrl(it) }.orEmpty()
-
-            StreamCandidate(
-                videoUrl = videoUrl,
-                audioUrl = audioUrl,
-                quality = qn,
-                width = width,
-                height = height,
-                codecId = codecId,
-            )
+            extractDashFromContainer(data)
         }.getOrNull()
     }
 
-    private fun extractDashUrl(obj: JsonObject): String {
-        val base = obj.str("baseUrl").ifEmpty { obj.str("base_url") }
-        if (base.startsWith("http", ignoreCase = true)) return base
-        val backups = (obj["backupUrl"] as? JsonArray) ?: (obj["backup_url"] as? JsonArray)
-        return backups?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.trim() }
-            ?.firstOrNull { it.startsWith("http", ignoreCase = true) }
+    private fun queryPgcDash(url: String, cookie: String = ""): StreamCandidate? {
+        return runCatching {
+            val root = fetchBilibiliJson(url, cookie)
+            if ((root.intOrNull("code") ?: -1) != 0) return null
+            val result = root["result"] as? JsonObject ?: return null
+            extractDashFromContainer(result)
+        }.getOrNull()
+    }
+
+    private fun extractDashFromContainer(container: JsonObject): StreamCandidate? {
+        val dash = container["dash"] as? JsonObject ?: return null
+        val videos = (dash["video"] as? JsonArray)?.mapNotNull { it as? JsonObject }
+            ?.filter { (it.intOrNull("id") ?: 0) <= 120 }
             .orEmpty()
+        if (videos.isEmpty()) return null
+
+        // 最高清晰度优先；同清晰度优先 H.264/AVC (7)，其次 HEVC (12) 以兼容 4K，最后其他编码（如 AV1 13）
+        val maxId = videos.maxOf { it.intOrNull("id") ?: 0 }
+        val topTier = videos.filter { (it.intOrNull("id") ?: 0) == maxId }
+            .sortedBy {
+                when (it.intOrNull("codecid") ?: 0) {
+                    7 -> 0
+                    12 -> 1
+                    else -> 2
+                }
+            }
+
+        var chosenVideo: JsonObject? = null
+        var videoUrl = ""
+        for (vObj in topTier) {
+            val candidates = collectSortedBiliCdnUrls(vObj)
+            val probed = probePlayableUrl(candidates)
+            if (probed != null) {
+                chosenVideo = vObj
+                videoUrl = probed
+                break
+            }
+        }
+        if (chosenVideo == null) {
+            chosenVideo = topTier.firstOrNull() ?: return null
+            videoUrl = collectSortedBiliCdnUrls(chosenVideo).firstOrNull().orEmpty()
+        }
+        if (!videoUrl.startsWith("http", ignoreCase = true)) return null
+
+        val qn = chosenVideo.intOrNull("id") ?: (container.intOrNull("quality") ?: 0)
+        val width = chosenVideo.intOrNull("width") ?: 0
+        val height = chosenVideo.intOrNull("height") ?: 0
+        val codecId = chosenVideo.intOrNull("codecid") ?: 0
+
+        // 音频按码率降序（30280 -> 30232 -> 30216），逐条探测 baseUrl + backupUrl 直至命中 HTTP 200/206
+        val audios = (dash["audio"] as? JsonArray)?.mapNotNull { it as? JsonObject }
+            ?.sortedByDescending { it.intOrNull("id") ?: 0 }
+            .orEmpty()
+        var audioUrl = ""
+        for (aObj in audios) {
+            val candidates = collectSortedBiliCdnUrls(aObj)
+            val probed = probePlayableUrl(candidates)
+            if (probed != null) {
+                audioUrl = probed
+                break
+            }
+        }
+        if (audioUrl.isEmpty() && audios.isNotEmpty()) {
+            audioUrl = audios.asSequence()
+                .flatMap { collectSortedBiliCdnUrls(it).asSequence() }
+                .firstOrNull()
+                .orEmpty()
+        }
+
+        return StreamCandidate(
+            videoUrl = videoUrl,
+            audioUrl = audioUrl,
+            quality = qn,
+            width = width,
+            height = height,
+            codecId = codecId,
+        )
+    }
+
+    /**
+     * 收集 `url`/`baseUrl`/`backupUrl` 全部候选并按 CDN 质量排序（不篡改任何已签名 URL 的 Host，避免破坏 `upsig` 校验）。
+     */
+    private fun collectSortedBiliCdnUrls(obj: JsonObject): List<String> {
+        val candidates = LinkedHashSet<String>()
+        listOf("url", "baseUrl", "base_url").forEach { key ->
+            val v = obj.str(key)
+            if (v.startsWith("http", ignoreCase = true)) candidates.add(v)
+        }
+        listOf("backupUrl", "backup_url").forEach { key ->
+            (obj[key] as? JsonArray)?.forEach { el ->
+                val v = (el as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+                if (v.startsWith("http", ignoreCase = true)) candidates.add(v)
+            }
+        }
+        return candidates.sortedBy { biliCdnPriority(it) }
+    }
+
+    /**
+     * 使用 `Range: bytes=0-1` 快速探测候选流地址，返回首个可直连播放（HTTP 200/206）的 URL。
+     */
+    private fun probePlayableUrl(candidates: List<String>): String? {
+        for (url in candidates.take(6)) {
+            val ok = runCatching {
+                val builder = Request.Builder()
+                    .url(url)
+                    .header("Range", "bytes=0-1")
+                    .get()
+                buildDirectPlayHeaders(url).forEach { (k, v) -> builder.header(k, v) }
+                probeClient.newCall(builder.build()).execute().use { resp ->
+                    val code = resp.code
+                    if (code == 200 || code == 206) {
+                        true
+                    } else {
+                        val h = runCatching { URI(url).host.orEmpty() }.getOrDefault("")
+                        log.d("B站 CDN 探测跳过 HTTP $code ($h)")
+                        false
+                    }
+                }
+            }.getOrDefault(false)
+            if (ok) return url
+        }
+        return null
+    }
+
+    private fun biliCdnPriority(url: String): Int {
+        val host = runCatching { URI(url).host?.lowercase().orEmpty() }.getOrDefault("")
+        val lower = url.lowercase()
+        val isPcdnOrMcdn = host.contains("mcdn") ||
+            host.contains("mountaintoys") ||
+            host.contains("szbdyd") ||
+            host.startsWith("xy") ||
+            lower.contains("os=mcdn")
+        val isBiliVideo = host.endsWith("bilivideo.com") || host.endsWith("bilivideo.cn")
+        return when {
+            isBiliVideo && !isPcdnOrMcdn && (host.contains("upos-sz-mirror") || host.contains("upos-hz-mirror")) -> 0
+            isBiliVideo && !isPcdnOrMcdn && host.contains("upos") -> 1
+            isBiliVideo && !isPcdnOrMcdn -> 2
+            !isPcdnOrMcdn -> 3
+            else -> 4
+        }
     }
 
     private fun expandShortUrl(shortUrl: String): String? {
@@ -448,17 +717,21 @@ object BilibiliCastResolver : Loggable() {
         }.getOrNull()
     }
 
-    private fun fetchBilibiliJson(url: String, cookie: String = ""): JsonObject {
+    private fun fetchBilibiliJson(
+        url: String,
+        cookie: String = "",
+        httpClient: OkHttpClient = client,
+    ): JsonObject {
         val builder = Request.Builder()
             .url(url)
             .header("User-Agent", BILIBILI_DESKTOP_UA)
             .header("Referer", BILIBILI_REFERER)
-            .header("Origin", BILIBILI_REFERER)
+            .header("Origin", BILIBILI_ORIGIN)
             .get()
         if (cookie.isNotBlank()) {
             builder.header("Cookie", cookie)
         }
-        client.newCall(builder.build()).execute().use { resp ->
+        httpClient.newCall(builder.build()).execute().use { resp ->
             if (!resp.isSuccessful) {
                 throw IOException("B站接口请求失败（HTTP ${resp.code}）")
             }

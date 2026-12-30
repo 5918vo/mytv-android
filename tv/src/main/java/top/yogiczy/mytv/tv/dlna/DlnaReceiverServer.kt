@@ -16,12 +16,14 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import top.yogiczy.mytv.core.data.utils.Loggable
 import top.yogiczy.mytv.tv.ui.utils.Configs
 import top.yogiczy.mytv.tv.utlis.HttpServer
 import top.yogiczy.mytv.tv.utlis.VodDirectPlayRequest
 import java.net.ServerSocket
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.roundToInt
 
 /**
@@ -51,6 +53,14 @@ object DlnaReceiverServer : Loggable() {
 
     @Volatile
     private var currentTitle: String = "DLNA 投屏视频"
+
+    @Volatile
+    private var currentHeaders: Map<String, String> = emptyMap()
+
+    @Volatile
+    private var currentAudioUrl: String = ""
+
+    private val castGeneration = AtomicLong(0L)
 
     @Volatile
     private var nextUri: String = ""
@@ -220,9 +230,12 @@ object DlnaReceiverServer : Loggable() {
                     ?: "unknown"
                 val bvidHint = Regex("BV[0-9A-Za-z]{10}").find("$uri $metaData")?.value ?: "none"
                 val headers = buildDirectPlayHeaders(uri)
+                val gen = castGeneration.incrementAndGet()
                 currentUri = uri
                 currentMetaData = metaData
                 currentTitle = title
+                currentHeaders = headers
+                currentAudioUrl = ""
                 DlnaBridge.playbackState = DlnaPlaybackState(
                     state = "TRANSITIONING",
                     positionMs = 0L,
@@ -231,10 +244,34 @@ object DlnaReceiverServer : Loggable() {
                     title = title,
                 )
                 log.i("DLNA 收到投屏: title=$title, qn=$qnHint, bvid=$bvidHint, headers=${headers.keys} -> $uri")
-                HttpServer.vodDirectPlayFlow.tryEmit(
-                    VodDirectPlayRequest(url = uri, title = title, headers = headers)
-                )
+                // 立即返回 SOAP 200 OK，绝不阻塞手机端投屏按钮
                 sendSoapOk(response, DlnaXmlTemplates.SERVICE_AV_TRANSPORT, action)
+
+                val fallbackRequest = VodDirectPlayRequest(url = uri, title = title, headers = headers)
+                if (Configs.bilibiliCookie.isNotBlank() && BilibiliCastResolver.isBilibiliDlnaUri(uri)) {
+                    lifecycleScope.launch {
+                        val upgraded = withTimeoutOrNull(4_500L) {
+                            BilibiliCastResolver.tryUpgradeDlnaUrl(uri, title)
+                        }
+                        if (castGeneration.get() != gen) return@launch
+                        if (upgraded != null) {
+                            currentUri = upgraded.url
+                            currentTitle = upgraded.title
+                            currentHeaders = upgraded.headers
+                            currentAudioUrl = upgraded.audioUrl
+                            DlnaBridge.playbackState = DlnaBridge.playbackState.copy(
+                                uri = upgraded.url,
+                                title = upgraded.title,
+                            )
+                            log.i("DLNA 自动升级 B站画质: $title -> ${upgraded.title} (dash=${upgraded.audioUrl.isNotEmpty()})")
+                            HttpServer.vodDirectPlayFlow.tryEmit(upgraded)
+                        } else {
+                            HttpServer.vodDirectPlayFlow.tryEmit(fallbackRequest)
+                        }
+                    }
+                } else {
+                    HttpServer.vodDirectPlayFlow.tryEmit(fallbackRequest)
+                }
             }
 
             "SetNextAVTransportURI" -> {
@@ -250,7 +287,8 @@ object DlnaReceiverServer : Loggable() {
                         VodDirectPlayRequest(
                             url = currentUri,
                             title = currentTitle,
-                            headers = buildDirectPlayHeaders(currentUri),
+                            headers = currentHeaders.ifEmpty { buildDirectPlayHeaders(currentUri) },
+                            audioUrl = currentAudioUrl,
                         )
                     )
                 } else {
@@ -265,6 +303,7 @@ object DlnaReceiverServer : Loggable() {
             }
 
             "Stop" -> {
+                castGeneration.incrementAndGet()
                 DlnaBridge.playbackState = DlnaPlaybackState(state = "STOPPED")
                 DlnaBridge.controlFlow.tryEmit(DlnaControlEvent.Stop)
                 sendSoapOk(response, DlnaXmlTemplates.SERVICE_AV_TRANSPORT, action)
