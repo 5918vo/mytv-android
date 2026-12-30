@@ -101,7 +101,8 @@ data class BiliQrPollResult(
  */
 object BilibiliCastResolver : Loggable() {
     private val b23Regex = Regex("https?://[^\\s\"'<>]*b23\\.tv/[0-9A-Za-z]+", RegexOption.IGNORE_CASE)
-    private val bvidRegex = Regex("BV[0-9A-Za-z]{10}")
+    private val bvidRegex = Regex("BV1[0-9A-Za-z]{9}")
+    private val explicitBvidRegex = Regex("(?:[?&]bvid=|/video/)(BV1[0-9A-Za-z]{9})")
     private val aidRegex = Regex("(?i)(?:^|[\\s/?&#])av(\\d{2,})(?:$|[\\s/?&#])")
     private val pageParamRegex = Regex("[?&]p=(\\d+)", RegexOption.IGNORE_CASE)
     private val upgcxCidRegex = Regex("/upgcxcode/[^/]+/[^/]+/(\\d+)/", RegexOption.IGNORE_CASE)
@@ -333,17 +334,19 @@ object BilibiliCastResolver : Loggable() {
             runCatching {
                 val cid = upgcxCidRegex.find(dlnaUri)?.groupValues?.getOrNull(1)?.toLongOrNull()
                     ?: queryCidRegex.find(dlnaUri)?.groupValues?.getOrNull(1)?.toLongOrNull()
-                val directBvid = bvidRegex.find(dlnaUri)?.value
+                val directBvid = explicitBvidRegex.find(dlnaUri)?.groupValues?.getOrNull(1)
 
-                // 若 URL 自身已同时包含 bvid 与 cid，直接升级并并行拉取分P列表
+                // 仅当 URL 显式携带 /video/BV1... 或 bvid=BV1... 时才走快捷路径；失败则继续回落到历史记录反查
                 if (directBvid != null && cid != null && cid > 0L) {
-                    return@runCatching resolveWithEpisodes(
-                        idParam = "bvid=$directBvid",
-                        bvidHint = directBvid,
-                        cid = cid,
-                        fallbackTitle = title.ifBlank { directBvid },
-                        cookie = cookie,
-                    )
+                    runCatching {
+                        resolveWithEpisodes(
+                            idParam = "bvid=$directBvid",
+                            bvidHint = directBvid,
+                            cid = cid,
+                            fallbackTitle = title.ifBlank { directBvid },
+                            cookie = cookie,
+                        )
+                    }.getOrNull()?.let { return@runCatching it }
                 }
 
                 // 调用最近播放历史接口（3s 快速超时）匹配精确 cid（兜底按片名匹配）

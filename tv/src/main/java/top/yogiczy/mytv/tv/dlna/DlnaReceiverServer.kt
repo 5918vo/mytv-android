@@ -228,7 +228,8 @@ object DlnaReceiverServer : Loggable() {
                 val qnHint = Regex("[?&]qn=(\\d+)", RegexOption.IGNORE_CASE).find(uri)?.groupValues?.getOrNull(1)
                     ?: Regex("300(\\d{2})\\.m4s", RegexOption.IGNORE_CASE).find(uri)?.groupValues?.getOrNull(1)
                     ?: "unknown"
-                val bvidHint = Regex("BV[0-9A-Za-z]{10}").find("$uri $metaData")?.value ?: "none"
+                val bvidHint = Regex("(?:[?&]bvid=|/video/)(BV1[0-9A-Za-z]{9})").find("$uri $metaData")
+                    ?.groupValues?.getOrNull(1) ?: "none"
                 val headers = buildDirectPlayHeaders(uri)
                 val gen = castGeneration.incrementAndGet()
                 currentUri = uri
