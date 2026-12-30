@@ -130,6 +130,18 @@ object HttpServer : Loggable() {
                     handleDlnaConfig(request, response, context)
                 }
 
+                server.get("/api/bilibili/qr") { _, response ->
+                    handleBilibiliQrGenerate(response)
+                }
+
+                server.get("/api/bilibili/poll") { request, response ->
+                    handleBilibiliQrPoll(request, response)
+                }
+
+                server.post("/api/bilibili/logout") { _, response ->
+                    handleBilibiliLogout(response)
+                }
+
                 server.post("/api/video-player-user-agent/push") { request, response ->
                     handleVideoPlayerUserAgentPush(request, response)
                 }
@@ -413,6 +425,8 @@ object HttpServer : Loggable() {
             .put("dlnaDeviceName", Configs.dlnaDeviceName)
             .put("dlnaRunning", DlnaBridge.isRunning)
             .put("dlnaPort", DlnaBridge.listenPort)
+            .put("bilibiliLoggedIn", Configs.bilibiliCookie.isNotBlank())
+            .put("bilibiliUserName", Configs.bilibiliUserName)
 
         val historyArr = JSONArray()
         Configs.vodHistoryList.take(10).forEach { h ->
@@ -576,10 +590,83 @@ object HttpServer : Loggable() {
             .put("dlnaDeviceName", Configs.dlnaDeviceName)
             .put("dlnaRunning", DlnaBridge.isRunning)
             .put("dlnaPort", DlnaBridge.listenPort)
+            .put("bilibiliLoggedIn", Configs.bilibiliCookie.isNotBlank())
+            .put("bilibiliUserName", Configs.bilibiliUserName)
 
         wrapResponse(response).apply {
             setContentType("application/json")
             send(res.toString())
+        }
+    }
+
+    private fun handleBilibiliQrGenerate(response: AsyncHttpServerResponse) {
+        CoroutineScope(Dispatchers.IO).launch {
+            try {
+                val qr = BilibiliCastResolver.requestQrCode()
+                val res = JSONObject()
+                    .put("url", qr.url)
+                    .put("qrcodeKey", qr.qrcodeKey)
+                wrapResponse(response).apply {
+                    setContentType("application/json")
+                    send(res.toString())
+                }
+            } catch (ex: Exception) {
+                log.e("生成 B站登录二维码失败: ${ex.message}", ex)
+                wrapResponse(response).apply {
+                    code(500)
+                    setContentType("application/json")
+                    send(JSONObject().put("error", ex.message ?: "生成 B站登录二维码失败").toString())
+                }
+            }
+        }
+    }
+
+    private fun handleBilibiliQrPoll(
+        request: AsyncHttpServerRequest,
+        response: AsyncHttpServerResponse,
+    ) {
+        val key = request.query?.getString("key")?.trim().orEmpty()
+        if (key.isEmpty()) {
+            wrapResponse(response).apply {
+                code(400)
+                setContentType("application/json")
+                send(JSONObject().put("error", "缺少参数 key").toString())
+            }
+            return
+        }
+        CoroutineScope(Dispatchers.IO).launch {
+            try {
+                val poll = BilibiliCastResolver.pollQrCode(key)
+                if (poll.status == "confirmed" && poll.cookie.isNotBlank()) {
+                    Configs.bilibiliCookie = poll.cookie
+                    Configs.bilibiliUserName = poll.userName
+                }
+                val res = JSONObject()
+                    .put("status", poll.status)
+                    .put("message", poll.message)
+                    .put("userName", poll.userName.ifEmpty { Configs.bilibiliUserName })
+                    .put("loggedIn", Configs.bilibiliCookie.isNotBlank())
+                wrapResponse(response).apply {
+                    setContentType("application/json")
+                    send(res.toString())
+                }
+            } catch (ex: Exception) {
+                log.e("轮询 B站登录状态失败: ${ex.message}", ex)
+                wrapResponse(response).apply {
+                    code(500)
+                    setContentType("application/json")
+                    send(JSONObject().put("error", ex.message ?: "轮询登录状态失败").toString())
+                }
+            }
+        }
+    }
+
+    private fun handleBilibiliLogout(response: AsyncHttpServerResponse) {
+        Configs.bilibiliCookie = ""
+        Configs.bilibiliUserName = ""
+        wrapResponse(response).apply {
+            setContentType("application/json")
+            send(JSONObject().put("ok", true).toString())
         }
     }
 

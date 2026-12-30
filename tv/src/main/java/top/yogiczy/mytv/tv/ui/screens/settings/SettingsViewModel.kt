@@ -171,6 +171,22 @@ class SettingsViewModel : ViewModel() {
             Configs.dlnaDeviceName = value
         }
 
+    private var _bilibiliCookie by mutableStateOf(Configs.bilibiliCookie)
+    var bilibiliCookie: String
+        get() = _bilibiliCookie
+        set(value) {
+            _bilibiliCookie = value
+            Configs.bilibiliCookie = value
+        }
+
+    private var _bilibiliUserName by mutableStateOf(Configs.bilibiliUserName)
+    var bilibiliUserName: String
+        get() = _bilibiliUserName
+        set(value) {
+            _bilibiliUserName = value
+            Configs.bilibiliUserName = value
+        }
+
     private var _iptvLastChannelIdx by mutableIntStateOf(Configs.iptvLastChannelIdx)
     var iptvLastChannelIdx: Int
         get() = _iptvLastChannelIdx
@@ -488,6 +504,8 @@ class SettingsViewModel : ViewModel() {
         _networkDohEnable = Configs.networkDohEnable
         _dlnaCastEnable = Configs.dlnaCastEnable
         _dlnaDeviceName = Configs.dlnaDeviceName
+        _bilibiliCookie = Configs.bilibiliCookie
+        _bilibiliUserName = Configs.bilibiliUserName
         _iptvLastChannelIdx = Configs.iptvLastChannelIdx
         _iptvChannelChangeFlip = Configs.iptvChannelChangeFlip
         _iptvSourceCacheTime = Configs.iptvSourceCacheTime

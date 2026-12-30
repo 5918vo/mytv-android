@@ -48,6 +48,12 @@ object Configs {
         /** DLNA 投屏设备持久化 UDN */
         DLNA_DEVICE_UDN,
 
+        /** B站登录 Cookie（解锁真 1080P / 4K DASH 投屏） */
+        BILIBILI_COOKIE,
+
+        /** B站登录用户名 */
+        BILIBILI_USER_NAME,
+
         /** ==================== 调式 ==================== */
         /** 显示fps */
         DEBUG_SHOW_FPS,
@@ -261,6 +267,16 @@ object Configs {
             val trimmed = value.trim()
             if (trimmed.isNotEmpty()) SP.putString(KEY.DLNA_DEVICE_UDN.name, trimmed)
         }
+
+    /** B站网页登录 Cookie（SESSDATA 等，用于解锁真 1080P / 4K DASH 投屏） */
+    var bilibiliCookie: String
+        get() = SP.getString(KEY.BILIBILI_COOKIE.name, "").trim()
+        set(value) = SP.putString(KEY.BILIBILI_COOKIE.name, value.trim())
+
+    /** B站登录用户昵称 */
+    var bilibiliUserName: String
+        get() = SP.getString(KEY.BILIBILI_USER_NAME.name, "").trim()
+        set(value) = SP.putString(KEY.BILIBILI_USER_NAME.name, value.trim())
 
     /** ==================== 调式 ==================== */
     /** 显示fps */

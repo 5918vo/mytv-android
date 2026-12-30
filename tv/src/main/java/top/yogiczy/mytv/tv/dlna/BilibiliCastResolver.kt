@@ -13,9 +13,11 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import top.yogiczy.mytv.core.data.network.DohDns
 import top.yogiczy.mytv.core.data.utils.Loggable
+import top.yogiczy.mytv.tv.ui.utils.Configs
 import top.yogiczy.mytv.tv.utlis.VodDirectPlayRequest
 import java.io.IOException
 import java.net.URI
+import java.net.URLDecoder
 import java.util.concurrent.TimeUnit
 
 const val BILIBILI_DESKTOP_UA =
@@ -64,13 +66,27 @@ data class BilibiliResolveResult(
     val request: VodDirectPlayRequest,
     val quality: Int,
     val qualityLabel: String,
+    val width: Int = 0,
+    val height: Int = 0,
+)
+
+data class BiliQrCode(
+    val url: String,
+    val qrcodeKey: String,
+)
+
+data class BiliQrPollResult(
+    val status: String,
+    val message: String,
+    val cookie: String = "",
+    val userName: String = "",
 )
 
 /**
- * B站分享链接 / b23.tv 短链 / BV号 / av号 高清投屏解析器。
+ * B站分享链接 / b23.tv 短链 / BV号 / av号 高清投屏解析器与官方 Web 扫码登录客户端。
  *
- * 优先拉取 HTML5 高清直连 MP4（单流含音画，最高 720P/1080P）；
- * 若清晰度低于 720P 或缺失，自动回退非 HTML5 直链与 DASH 音视频分离流（优先 H.264/AVC 保证 TV 硬解兼容）。
+ * - 未登录：优先 HTML5 直链 MP4（最高 720P），并自动回退非 HTML5 直链与 DASH
+ * - 已登录（保存 `SESSDATA`）：优先 DASH `qn=120&fnval=16&fourk=1`（解锁真 1080P / 1080P60 / 4K，搭配 `MergingMediaSource` 音视频同步合流）
  */
 object BilibiliCastResolver : Loggable() {
     private val b23Regex = Regex("https?://[^\\s\"'<>]*b23\\.tv/[0-9A-Za-z]+", RegexOption.IGNORE_CASE)
@@ -99,6 +115,114 @@ object BilibiliCastResolver : Loggable() {
             lower.contains("bilibili.com/video/") ||
             bvidRegex.containsMatchIn(text) ||
             aidRegex.containsMatchIn(text)
+    }
+
+    suspend fun requestQrCode(): BiliQrCode = withContext(Dispatchers.IO) {
+        val root = fetchBilibiliJson("https://passport.bilibili.com/x/passport-login/web/qrcode/generate")
+        val code = root.intOrNull("code") ?: -1
+        if (code != 0) {
+            throw IOException("获取 B站登录二维码失败：${root.str("message").ifEmpty { "错误码 $code" }}")
+        }
+        val data = root["data"] as? JsonObject
+            ?: throw IOException("B站二维码接口返回为空")
+        val url = data.str("url")
+        val qrcodeKey = data.str("qrcode_key")
+        if (url.isEmpty() || qrcodeKey.isEmpty()) {
+            throw IOException("B站二维码数据无效")
+        }
+        BiliQrCode(url = url, qrcodeKey = qrcodeKey)
+    }
+
+    suspend fun pollQrCode(qrcodeKey: String): BiliQrPollResult = withContext(Dispatchers.IO) {
+        val key = qrcodeKey.trim()
+        if (key.isEmpty()) {
+            return@withContext BiliQrPollResult(status = "error", message = "qrcodeKey 不能为空")
+        }
+
+        val req = Request.Builder()
+            .url("https://passport.bilibili.com/x/passport-login/web/qrcode/poll?qrcode_key=$key")
+            .header("User-Agent", BILIBILI_DESKTOP_UA)
+            .header("Referer", BILIBILI_REFERER)
+            .header("Origin", BILIBILI_REFERER)
+            .get()
+            .build()
+
+        client.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) {
+                throw IOException("轮询登录状态失败（HTTP ${resp.code}）")
+            }
+            val body = resp.body?.string().orEmpty()
+            val root = json.parseToJsonElement(body) as? JsonObject
+                ?: throw IOException("登录轮询返回格式异常")
+            val data = root["data"] as? JsonObject
+                ?: return@withContext BiliQrPollResult(status = "error", message = root.str("message").ifEmpty { "轮询响应异常" })
+
+            val pollCode = data.intOrNull("code") ?: -1
+            return@withContext when (pollCode) {
+                86101 -> BiliQrPollResult(status = "waiting", message = "等待扫码或手机确认")
+                86090 -> BiliQrPollResult(status = "scanned", message = "已扫码，请在 B站 App 点击确认登录")
+                86038 -> BiliQrPollResult(status = "expired", message = "二维码已失效，请重新获取")
+                0 -> {
+                    val cookieMap = LinkedHashMap<String, String>()
+                    // 1) 从 Set-Cookie 响应头提取
+                    for (rawCookie in resp.headers("Set-Cookie")) {
+                        val pair = rawCookie.substringBefore(';').trim()
+                        val eqIdx = pair.indexOf('=')
+                        if (eqIdx > 0) {
+                            val k = pair.substring(0, eqIdx).trim()
+                            val v = pair.substring(eqIdx + 1).trim()
+                            if (k.isNotEmpty() && v.isNotEmpty()) cookieMap[k] = v
+                        }
+                    }
+                    // 2) 兜底从 data.url 查询参数提取 SESSDATA / bili_jct / DedeUserID
+                    val crossUrl = data.str("url")
+                    if (crossUrl.contains('?')) {
+                        val query = crossUrl.substringAfter('?')
+                        for (part in query.split('&')) {
+                            val eqIdx = part.indexOf('=')
+                            if (eqIdx > 0) {
+                                val k = part.substring(0, eqIdx).trim()
+                                val rawVal = part.substring(eqIdx + 1).trim()
+                                if (k in setOf("SESSDATA", "bili_jct", "DedeUserID", "DedeUserID__ckMd5", "sid") &&
+                                    !cookieMap.containsKey(k) && rawVal.isNotEmpty()
+                                ) {
+                                    val decoded = runCatching { URLDecoder.decode(rawVal, "UTF-8") }.getOrDefault(rawVal)
+                                    cookieMap[k] = decoded
+                                }
+                            }
+                        }
+                    }
+
+                    val cookieHeader = cookieMap.entries.joinToString("; ") { "${it.key}=${it.value}" }
+                    if (cookieHeader.isBlank() || !cookieMap.containsKey("SESSDATA")) {
+                        BiliQrPollResult(status = "error", message = "登录成功但未获取到 SESSDATA，请重试")
+                    } else {
+                        val userName = fetchUserDisplayName(cookieHeader)
+                        log.i("B站扫码登录成功: user=$userName, keys=${cookieMap.keys}")
+                        BiliQrPollResult(
+                            status = "confirmed",
+                            message = "登录成功：$userName",
+                            cookie = cookieHeader,
+                            userName = userName,
+                        )
+                    }
+                }
+                else -> BiliQrPollResult(
+                    status = "error",
+                    message = data.str("message").ifEmpty { "登录状态异常（$pollCode）" },
+                )
+            }
+        }
+    }
+
+    private fun fetchUserDisplayName(cookie: String): String {
+        return runCatching {
+            val navRoot = fetchBilibiliJson("https://api.bilibili.com/x/web-interface/nav", cookie)
+            val navData = navRoot["data"] as? JsonObject ?: return@runCatching "B站用户"
+            val uname = navData.str("uname").ifEmpty { "B站用户" }
+            val vipStatus = navData.intOrNull("vipStatus") ?: 0
+            if (vipStatus == 1) "$uname (大会员)" else uname
+        }.getOrDefault("B站用户")
     }
 
     suspend fun resolve(input: String): VodDirectPlayRequest = resolveDetailed(input).request
@@ -131,9 +255,12 @@ object BilibiliCastResolver : Loggable() {
             ?.coerceAtLeast(1)
             ?: 1
 
+        val cookie = Configs.bilibiliCookie
+        val isLoggedIn = cookie.isNotBlank()
+
         // 3) 请求稿件元数据获取 title & cid（支持多 P 分集）
         val viewQuery = if (bvid != null) "bvid=$bvid" else "aid=$aid"
-        val viewRoot = fetchBilibiliJson("https://api.bilibili.com/x/web-interface/view?$viewQuery")
+        val viewRoot = fetchBilibiliJson("https://api.bilibili.com/x/web-interface/view?$viewQuery", cookie)
         val viewCode = viewRoot.intOrNull("code") ?: -1
         if (viewCode != 0) {
             val msg = viewRoot.str("message").ifEmpty { "错误码 $viewCode" }
@@ -159,35 +286,61 @@ object BilibiliCastResolver : Loggable() {
 
         val idParam = if (resolvedBvid.isNotEmpty()) "bvid=$resolvedBvid" else "aid=$aid"
 
-        // 4) 优先尝试 HTML5 高清直链 MP4（单流含音画，通常 720P/1080P）
-        var best = queryProgressive(
-            "https://api.bilibili.com/x/player/playurl?$idParam&cid=$cid&qn=80&fnval=1&platform=html5&high_quality=1"
-        )
+        var best: StreamCandidate? = null
 
-        // 5) 若 HTML5 返回清晰度 < 720P 或为空，继续尝试非 HTML5 直链与 DASH（优先 AVC/H.264）
-        if (best == null || best.quality < 64) {
-            val nonHtml5 = queryProgressive(
-                "https://api.bilibili.com/x/player/playurl?$idParam&cid=$cid&qn=80&fnval=0"
+        if (isLoggedIn) {
+            // 4A) 已登录：优先请求 DASH (qn=120&fnval=16&fourk=1) 以解锁真 1080P / 1080P60 / 4K！
+            best = queryDash(
+                "https://api.bilibili.com/x/player/playurl?$idParam&cid=$cid&qn=120&fnval=16&fourk=1",
+                cookie,
             )
-            if (nonHtml5 != null && (best == null || nonHtml5.quality > best.quality)) {
-                best = nonHtml5
-            }
-
-            if (best == null || best.quality < 64) {
-                val dash = queryDash(
-                    "https://api.bilibili.com/x/player/playurl?$idParam&cid=$cid&qn=80&fnval=16&fourk=1"
+            // 若 DASH 失败，再回退直链 MP4
+            if (best == null) {
+                best = queryProgressive(
+                    "https://api.bilibili.com/x/player/playurl?$idParam&cid=$cid&qn=80&fnval=1&platform=html5&high_quality=1",
+                    cookie,
+                ) ?: queryProgressive(
+                    "https://api.bilibili.com/x/player/playurl?$idParam&cid=$cid&qn=80&fnval=0",
+                    cookie,
                 )
-                if (dash != null && (best == null || dash.quality > best.quality)) {
-                    best = dash
+            }
+        } else {
+            // 4B) 未登录：优先 HTML5 高清直链 MP4（单流含音画，通常 720P），失败或低于 720P 再试非 HTML5 与 DASH
+            best = queryProgressive(
+                "https://api.bilibili.com/x/player/playurl?$idParam&cid=$cid&qn=80&fnval=1&platform=html5&high_quality=1",
+                cookie,
+            )
+            if (best == null || best.quality < 64) {
+                val nonHtml5 = queryProgressive(
+                    "https://api.bilibili.com/x/player/playurl?$idParam&cid=$cid&qn=80&fnval=0",
+                    cookie,
+                )
+                if (nonHtml5 != null && (best == null || nonHtml5.quality > best.quality)) {
+                    best = nonHtml5
+                }
+
+                if (best == null || best.quality < 64) {
+                    val dash = queryDash(
+                        "https://api.bilibili.com/x/player/playurl?$idParam&cid=$cid&qn=80&fnval=16&fourk=1",
+                        cookie,
+                    )
+                    if (dash != null && (best == null || dash.quality > best.quality)) {
+                        best = dash
+                    }
                 }
             }
         }
 
-        val picked = best ?: throw IOException("无法解析该 B站视频播放流（可能需要大会员或受地区限制）")
-        val qualityLabel = qualityToLabel(picked.quality)
+        val picked = best ?: throw IOException("无法解析该 B站视频播放流（可能需要登录/大会员或受地区限制）")
+        val baseQualityLabel = qualityToLabel(picked.quality)
+        val qualityLabel = if (picked.width > 0 && picked.height > 0) {
+            "$baseQualityLabel ${picked.width}x${picked.height}"
+        } else {
+            baseQualityLabel
+        }
         val headers = buildDirectPlayHeaders(picked.videoUrl)
 
-        log.i("B站解析成功: $fullTitle [$qualityLabel] dash=${picked.audioUrl.isNotEmpty()}")
+        log.i("B站解析成功: $fullTitle [$qualityLabel] qn=${picked.quality} codec=${picked.codecId} dash=${picked.audioUrl.isNotEmpty()} loggedIn=$isLoggedIn")
         BilibiliResolveResult(
             request = VodDirectPlayRequest(
                 url = picked.videoUrl,
@@ -197,6 +350,8 @@ object BilibiliCastResolver : Loggable() {
             ),
             quality = picked.quality,
             qualityLabel = qualityLabel,
+            width = picked.width,
+            height = picked.height,
         )
     }
 
@@ -204,11 +359,14 @@ object BilibiliCastResolver : Loggable() {
         val videoUrl: String,
         val audioUrl: String = "",
         val quality: Int = 0,
+        val width: Int = 0,
+        val height: Int = 0,
+        val codecId: Int = 0,
     )
 
-    private fun queryProgressive(url: String): StreamCandidate? {
+    private fun queryProgressive(url: String, cookie: String = ""): StreamCandidate? {
         return runCatching {
-            val root = fetchBilibiliJson(url)
+            val root = fetchBilibiliJson(url, cookie)
             if ((root.intOrNull("code") ?: -1) != 0) return null
             val data = root["data"] as? JsonObject ?: return null
             val qn = data.intOrNull("quality") ?: 0
@@ -226,30 +384,31 @@ object BilibiliCastResolver : Loggable() {
         }.getOrNull()
     }
 
-    private fun queryDash(url: String): StreamCandidate? {
+    private fun queryDash(url: String, cookie: String = ""): StreamCandidate? {
         return runCatching {
-            val root = fetchBilibiliJson(url)
+            val root = fetchBilibiliJson(url, cookie)
             if ((root.intOrNull("code") ?: -1) != 0) return null
             val data = root["data"] as? JsonObject ?: return null
             val dash = data["dash"] as? JsonObject ?: return null
-            val videos = (dash["video"] as? JsonArray)?.mapNotNull { it as? JsonObject }.orEmpty()
+            val videos = (dash["video"] as? JsonArray)?.mapNotNull { it as? JsonObject }
+                ?.filter { (it.intOrNull("id") ?: 0) <= 120 }
+                .orEmpty()
             if (videos.isEmpty()) return null
 
-            // 优先选择清晰度最高且为 AVC/H.264 (codecid=7) 的流以保证电视硬解兼容
-            val avcVideos = videos.filter { (it.intOrNull("codecid") ?: 0) == 7 }
-            val bestAvc = avcVideos.maxByOrNull { it.intOrNull("id") ?: 0 }
-            val bestAny = videos.maxByOrNull { it.intOrNull("id") ?: 0 }
-            val chosenVideo = if (bestAvc != null && bestAny != null &&
-                (bestAvc.intOrNull("id") ?: 0) >= (bestAny.intOrNull("id") ?: 0)
-            ) {
-                bestAvc
-            } else {
-                bestAvc ?: bestAny
-            } ?: return null
+            // 最高清晰度优先；同清晰度优先 H.264/AVC (7)，其次 HEVC (12) 以兼容 4K，最后其他编码（如 AV1 13）
+            val maxId = videos.maxOf { it.intOrNull("id") ?: 0 }
+            val topTier = videos.filter { (it.intOrNull("id") ?: 0) == maxId }
+            val chosenVideo = topTier.firstOrNull { (it.intOrNull("codecid") ?: 0) == 7 }
+                ?: topTier.firstOrNull { (it.intOrNull("codecid") ?: 0) == 12 }
+                ?: topTier.firstOrNull()
+                ?: return null
 
             val videoUrl = extractDashUrl(chosenVideo)
             if (!videoUrl.startsWith("http", ignoreCase = true)) return null
             val qn = chosenVideo.intOrNull("id") ?: (data.intOrNull("quality") ?: 0)
+            val width = chosenVideo.intOrNull("width") ?: 0
+            val height = chosenVideo.intOrNull("height") ?: 0
+            val codecId = chosenVideo.intOrNull("codecid") ?: 0
 
             val audios = (dash["audio"] as? JsonArray)?.mapNotNull { it as? JsonObject }.orEmpty()
             val chosenAudio = audios.maxByOrNull { it.intOrNull("id") ?: 0 }
@@ -259,6 +418,9 @@ object BilibiliCastResolver : Loggable() {
                 videoUrl = videoUrl,
                 audioUrl = audioUrl,
                 quality = qn,
+                width = width,
+                height = height,
+                codecId = codecId,
             )
         }.getOrNull()
     }
@@ -286,15 +448,17 @@ object BilibiliCastResolver : Loggable() {
         }.getOrNull()
     }
 
-    private fun fetchBilibiliJson(url: String): JsonObject {
-        val req = Request.Builder()
+    private fun fetchBilibiliJson(url: String, cookie: String = ""): JsonObject {
+        val builder = Request.Builder()
             .url(url)
             .header("User-Agent", BILIBILI_DESKTOP_UA)
             .header("Referer", BILIBILI_REFERER)
             .header("Origin", BILIBILI_REFERER)
             .get()
-            .build()
-        client.newCall(req).execute().use { resp ->
+        if (cookie.isNotBlank()) {
+            builder.header("Cookie", cookie)
+        }
+        client.newCall(builder.build()).execute().use { resp ->
             if (!resp.isSuccessful) {
                 throw IOException("B站接口请求失败（HTTP ${resp.code}）")
             }
@@ -306,6 +470,7 @@ object BilibiliCastResolver : Loggable() {
 
     private fun qualityToLabel(qn: Int): String = when {
         qn >= 120 -> "4K"
+        qn >= 116 -> "1080P60"
         qn >= 112 -> "1080P+"
         qn >= 80 -> "1080P"
         qn >= 64 -> "720P"

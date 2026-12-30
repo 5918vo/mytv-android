@@ -5,6 +5,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -12,13 +13,16 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Devices
+import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -32,9 +36,13 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.tv.material3.Border
+import androidx.tv.material3.Button
+import androidx.tv.material3.ButtonDefaults
 import androidx.tv.material3.Icon
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
@@ -42,14 +50,20 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import top.yogiczy.mytv.core.data.entities.channel.ChannelGroupList
 import top.yogiczy.mytv.core.data.utils.Constants
+import top.yogiczy.mytv.tv.dlna.BiliQrCode
+import top.yogiczy.mytv.tv.dlna.BilibiliCastResolver
 import top.yogiczy.mytv.tv.dlna.DlnaBridge
 import top.yogiczy.mytv.tv.dlna.DlnaReceiverServer
 import top.yogiczy.mytv.tv.ui.material.LocalPopupManager
+import top.yogiczy.mytv.tv.ui.material.SimplePopup
 import top.yogiczy.mytv.tv.ui.material.Snackbar
 import top.yogiczy.mytv.tv.ui.screens.components.Qrcode
 import top.yogiczy.mytv.tv.ui.screens.components.SelectDialog
 import top.yogiczy.mytv.tv.ui.screens.settings.SettingsViewModel
 import top.yogiczy.mytv.tv.ui.utils.LiquidGlass
+import top.yogiczy.mytv.tv.ui.utils.captureBackKey
+import top.yogiczy.mytv.tv.ui.utils.focusOnLaunched
+import top.yogiczy.mytv.tv.ui.utils.handleKeyEvents
 import top.yogiczy.mytv.tv.utlis.HttpServer
 
 private val PRESET_DLNA_DEVICE_NAMES = listOf(
@@ -209,6 +223,307 @@ fun SettingsCategoryPush(
                 },
             )
         }
+
+        item {
+            val popupManager = LocalPopupManager.current
+            val focusRequester = remember { FocusRequester() }
+            var showBiliLoginDialog by remember { mutableStateOf(false) }
+            val isBiliLoggedIn = settingsViewModel.bilibiliCookie.isNotBlank()
+            val biliName = settingsViewModel.bilibiliUserName.ifBlank { "B站用户" }
+
+            SettingsListItem(
+                modifier = Modifier.focusRequester(focusRequester),
+                headlineContent = "B站扫码登录（解锁真 1080P）",
+                supportingContent = if (isBiliLoggedIn) {
+                    "已登录：$biliName · 推片已解锁真 1080P / 1080P60 / 4K"
+                } else {
+                    "哔哩哔哩 App 扫码登录，解锁真 1080P / 4K 投播画质"
+                },
+                trailingContent = if (isBiliLoggedIn) "已登录" else "去扫码",
+                onSelected = {
+                    popupManager.push(focusRequester, true)
+                    showBiliLoginDialog = true
+                },
+                remoteConfig = true,
+            )
+
+            SimplePopup(
+                visibleProvider = { showBiliLoginDialog },
+                onDismissRequest = { showBiliLoginDialog = false },
+            ) {
+                BilibiliQrLoginDialog(
+                    isLoggedIn = isBiliLoggedIn,
+                    loggedInUserName = biliName,
+                    onLoginSuccess = { cookie, userName ->
+                        settingsViewModel.bilibiliCookie = cookie
+                        settingsViewModel.bilibiliUserName = userName
+                        showBiliLoginDialog = false
+                        coroutineScope.launch {
+                            Snackbar.show("B站登录成功：$userName（已解锁真 1080P）")
+                        }
+                    },
+                    onLogout = {
+                        settingsViewModel.bilibiliCookie = ""
+                        settingsViewModel.bilibiliUserName = ""
+                        coroutineScope.launch {
+                            Snackbar.show("已退出 B站账号")
+                        }
+                    },
+                    onDismiss = { showBiliLoginDialog = false },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun BilibiliQrLoginDialog(
+    isLoggedIn: Boolean,
+    loggedInUserName: String,
+    onLoginSuccess: (cookie: String, userName: String) -> Unit,
+    onLogout: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var refreshToken by remember { mutableIntStateOf(0) }
+    var qrCode by remember { mutableStateOf<BiliQrCode?>(null) }
+    var statusText by remember { mutableStateOf("正在获取 B站登录二维码…") }
+    var statusTone by remember { mutableStateOf("info") } // info | scanned | error
+
+    LaunchedEffect(refreshToken) {
+        qrCode = null
+        statusText = "正在获取 B站登录二维码…"
+        statusTone = "info"
+        val fetched = runCatching { BilibiliCastResolver.requestQrCode() }
+        fetched.onSuccess { code ->
+            qrCode = code
+            statusText = "请打开手机「哔哩哔哩」App 扫一扫登录"
+            statusTone = "info"
+        }.onFailure { ex ->
+            statusText = ex.message?.takeIf { it.isNotBlank() } ?: "获取二维码失败，请点击刷新重试"
+            statusTone = "error"
+        }
+    }
+
+    LaunchedEffect(qrCode) {
+        val currentQr = qrCode ?: return@LaunchedEffect
+        while (true) {
+            delay(2000L)
+            val result = runCatching { BilibiliCastResolver.pollQrCode(currentQr.qrcodeKey) }
+                .getOrNull() ?: continue
+            when (result.status) {
+                "waiting" -> {
+                    statusText = "请打开手机「哔哩哔哩」App 扫一扫登录"
+                    statusTone = "info"
+                }
+
+                "scanned" -> {
+                    statusText = result.message.ifBlank { "已扫码，请在 B站 App 点击确认登录" }
+                    statusTone = "scanned"
+                }
+
+                "confirmed" -> {
+                    onLoginSuccess(result.cookie, result.userName.ifBlank { "B站用户" })
+                    break
+                }
+
+                "expired" -> {
+                    statusText = "二维码已失效，请点击「刷新二维码」"
+                    statusTone = "error"
+                    break
+                }
+
+                else -> {
+                    statusText = result.message.ifBlank { "登录轮询异常，请刷新重试" }
+                    statusTone = "error"
+                    break
+                }
+            }
+        }
+    }
+
+    val cardShape = remember { RoundedCornerShape(24.dp) }
+    val qrFrameShape = remember { RoundedCornerShape(18.dp) }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.62f))
+            .captureBackKey { onDismiss() }
+            .padding(32.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            modifier = Modifier
+                .widthIn(min = 480.dp, max = 560.dp)
+                .clip(cardShape)
+                .background(
+                    brush = Brush.linearGradient(
+                        0.0f to Color(0xFF152238),
+                        0.45f to Color(0xFF0E1728),
+                        1.0f to Color(0xFF080E1B),
+                    ),
+                    shape = cardShape,
+                )
+                .border(
+                    border = LiquidGlass.borderStroke(width = 1.dp),
+                    shape = cardShape,
+                )
+                .padding(horizontal = 32.dp, vertical = 26.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    imageVector = Icons.Default.QrCodeScanner,
+                    contentDescription = null,
+                    tint = Color(0xFFFB7299),
+                    modifier = Modifier.size(24.dp),
+                )
+                Text(
+                    text = "B站扫码登录 · 解锁真 1080P / 4K",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color.White,
+                )
+            }
+
+            if (isLoggedIn) {
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(Color(0xFF10B981).copy(alpha = 0.20f))
+                        .border(
+                            border = LiquidGlass.borderStroke(width = 1.dp, selected = true),
+                            shape = CircleShape,
+                        )
+                        .padding(horizontal = 14.dp, vertical = 5.dp),
+                ) {
+                    Text(
+                        text = "当前已登录：$loggedInUserName（扫码可切换账号）",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Color(0xFFA7F3D0),
+                    )
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .size(196.dp)
+                    .clip(qrFrameShape)
+                    .background(Color.White)
+                    .border(
+                        width = 2.dp,
+                        color = Color.White.copy(alpha = 0.94f),
+                        shape = qrFrameShape,
+                    )
+                    .padding(8.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                val activeUrl = qrCode?.url
+                if (!activeUrl.isNullOrBlank()) {
+                    Qrcode(
+                        modifier = Modifier.fillMaxSize(),
+                        textProvider = { activeUrl },
+                    )
+                } else {
+                    Text(
+                        text = if (statusTone == "error") "加载失败" else "加载中…",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Color(0xFF0F172A),
+                        textAlign = TextAlign.Center,
+                    )
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(
+                        when (statusTone) {
+                            "scanned" -> Color(0xFFF59E0B).copy(alpha = 0.22f)
+                            "error" -> Color(0xFFEF4444).copy(alpha = 0.22f)
+                            else -> Color.White.copy(alpha = 0.10f)
+                        }
+                    )
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
+            ) {
+                Text(
+                    text = statusText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = when (statusTone) {
+                        "scanned" -> Color(0xFFFDE68A)
+                        "error" -> Color(0xFFFECACA)
+                        else -> Color.White.copy(alpha = 0.90f)
+                    },
+                    textAlign = TextAlign.Center,
+                )
+            }
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                BiliDialogPillButton(
+                    modifier = Modifier.focusOnLaunched(),
+                    label = "刷新二维码",
+                    primary = true,
+                    onSelect = { refreshToken++ },
+                )
+
+                if (isLoggedIn) {
+                    BiliDialogPillButton(
+                        label = "退出登录",
+                        primary = false,
+                        onSelect = onLogout,
+                    )
+                }
+
+                BiliDialogPillButton(
+                    label = "关闭",
+                    primary = false,
+                    onSelect = onDismiss,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun BiliDialogPillButton(
+    modifier: Modifier = Modifier,
+    label: String,
+    primary: Boolean,
+    onSelect: () -> Unit,
+) {
+    Button(
+        modifier = modifier.handleKeyEvents(onSelect = onSelect),
+        onClick = {},
+        shape = ButtonDefaults.shape(shape = CircleShape),
+        colors = ButtonDefaults.colors(
+            containerColor = if (primary) Color(0xFF0A84FF).copy(alpha = 0.85f) else Color.White.copy(alpha = 0.10f),
+            contentColor = Color.White,
+            focusedContainerColor = Color.White.copy(alpha = 0.94f),
+            focusedContentColor = Color.Black,
+        ),
+        border = ButtonDefaults.border(
+            border = Border(
+                border = LiquidGlass.borderStroke(width = 1.dp, selected = primary),
+                shape = CircleShape,
+            ),
+            focusedBorder = Border(
+                border = LiquidGlass.borderStroke(width = 1.5.dp, focused = true),
+                shape = CircleShape,
+            ),
+        ),
+        contentPadding = PaddingValues(horizontal = 22.dp, vertical = 10.dp),
+    ) {
+        Text(
+            text = label,
+            fontWeight = if (primary) FontWeight.SemiBold else FontWeight.Normal,
+        )
     }
 }
 
