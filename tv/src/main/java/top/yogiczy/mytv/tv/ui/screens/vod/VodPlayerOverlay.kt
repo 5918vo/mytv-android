@@ -201,6 +201,7 @@ internal fun VodPlayerOverlay(
     var lastPlayParse by remember { mutableIntStateOf(0) }
     var activePlayUrl by remember { mutableStateOf("") }
     var activePlayHeaders by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+    var activeAudioUrl by remember { mutableStateOf("") }
     var forcedHlsAttempted by remember { mutableStateOf(false) }
     var availableQualities by remember { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
     var extraUrlHeadersMap by remember { mutableStateOf<Map<String, Map<String, String>>>(emptyMap()) }
@@ -289,10 +290,13 @@ internal fun VodPlayerOverlay(
         headers: Map<String, String>,
         subs: List<VodSubtitle> = activeExternalSubs,
         forceHls: Boolean = false,
+        audioUrl: String = activeAudioUrl,
     ) {
+        val cleanAudioUrl = audioUrl.trim().takeIf { it.startsWith("http", ignoreCase = true) }.orEmpty()
         activePlayUrl = url
         activePlayHeaders = headers
         activeExternalSubs = subs
+        activeAudioUrl = cleanAudioUrl
         lastPlayUrl = url
         activeCueTexts = emptyList()
         val ua = headers.entries
@@ -313,15 +317,32 @@ internal fun VodPlayerOverlay(
             val hlsSource = HlsMediaSource.Factory(dataSourceFactory)
                 .setAllowChunklessPreparation(true)
                 .createMediaSource(mediaItem)
-            if (subConfigs.isNotEmpty()) {
-                val subSources = subConfigs.map { cfg ->
-                    SingleSampleMediaSource.Factory(dataSourceFactory)
-                        .createMediaSource(cfg, C.TIME_UNSET)
+            val extraSources = buildList {
+                if (cleanAudioUrl.isNotBlank()) {
+                    add(
+                        DefaultMediaSourceFactory(dataSourceFactory)
+                            .createMediaSource(MediaItem.fromUri(cleanAudioUrl))
+                    )
                 }
-                exoPlayer.setMediaSource(MergingMediaSource(hlsSource, *subSources.toTypedArray()))
+                subConfigs.forEach { cfg ->
+                    add(
+                        SingleSampleMediaSource.Factory(dataSourceFactory)
+                            .createMediaSource(cfg, C.TIME_UNSET)
+                    )
+                }
+            }
+            if (extraSources.isNotEmpty()) {
+                exoPlayer.setMediaSource(MergingMediaSource(hlsSource, *extraSources.toTypedArray()))
             } else {
                 exoPlayer.setMediaSource(hlsSource)
             }
+        } else if (cleanAudioUrl.isNotBlank()) {
+            // 音视频分离直推（如 B 站 DASH 高清视频流 + 独立音轨流），通过 MergingMediaSource 同步混流播放
+            val dataSourceFactory = DefaultDataSource.Factory(context, httpFactory)
+            val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory)
+            val videoSource = mediaSourceFactory.createMediaSource(mediaItem)
+            val audioSource = mediaSourceFactory.createMediaSource(MediaItem.fromUri(cleanAudioUrl))
+            exoPlayer.setMediaSource(MergingMediaSource(videoSource, audioSource))
         } else {
             exoPlayer.setMediaItem(mediaItem)
         }
@@ -662,11 +683,18 @@ internal fun VodPlayerOverlay(
         subtitleTracks = emptyList()
         activeCueTexts = emptyList()
         activeExternalSubs = emptyList()
+        activeAudioUrl = ""
 
-        // 手机直推直链播放：跳过爬虫解析，直接起播
+        // 手机直推直链播放：跳过爬虫解析，直接起播（支持 B 站 DASH 独立音轨混流）
         if (playback.isDirectCast) {
             isResolving = false
-            startExoPlayer(ep.url, playback.directPlayHeaders, emptyList(), forceHls = false)
+            startExoPlayer(
+                url = ep.url,
+                headers = playback.directPlayHeaders,
+                subs = emptyList(),
+                forceHls = false,
+                audioUrl = playback.directAudioUrl,
+            )
             return@LaunchedEffect
         }
 

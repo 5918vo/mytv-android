@@ -31,8 +31,10 @@ import top.yogiczy.mytv.core.data.utils.Globals
 import top.yogiczy.mytv.core.data.utils.Loggable
 import top.yogiczy.mytv.core.data.utils.Logger
 import top.yogiczy.mytv.core.util.utils.ApkInstaller
+import top.yogiczy.mytv.tv.dlna.BilibiliCastResolver
 import top.yogiczy.mytv.tv.dlna.DlnaBridge
 import top.yogiczy.mytv.tv.dlna.DlnaReceiverServer
+import top.yogiczy.mytv.tv.dlna.buildDirectPlayHeaders
 import top.yogiczy.mytv.tv.ui.material.Snackbar
 import top.yogiczy.mytv.tv.ui.material.SnackbarType
 import top.yogiczy.mytv.tv.ui.screens.videoplayer.VideoPlayerDisplayMode
@@ -46,6 +48,7 @@ data class VodDirectPlayRequest(
     val url: String,
     val title: String = "手机推送视频",
     val headers: Map<String, String> = emptyMap(),
+    val audioUrl: String = "",
 )
 
 object HttpServer : Loggable() {
@@ -319,27 +322,76 @@ object HttpServer : Loggable() {
         response: AsyncHttpServerResponse,
     ) {
         val body = runCatching { request.getBody<JSONObjectBody>()?.get() }.getOrNull()
-        val url = body?.optString("url", "")?.trim().orEmpty()
-        if (url.isEmpty() || !url.startsWith("http", ignoreCase = true)) {
-            wrapResponse(response).apply {
-                code(400)
-                setContentType("application/json")
-                send(JSONObject().put("error", "直链播放地址须以 http:// 或 https:// 开头").toString())
-            }
-            return
-        }
-        val title = body?.optString("title", "")?.trim().orEmpty().ifEmpty { "手机推送视频" }
-        val headers = LinkedHashMap<String, String>()
+        val rawUrl = body?.optString("url", "")?.trim().orEmpty()
+        val titleOverride = body?.optString("title", "")?.trim().orEmpty()
+        val extraHeaders = LinkedHashMap<String, String>()
         val headersObj = body?.optJSONObject("headers")
         if (headersObj != null) {
             val keys = headersObj.keys()
             while (keys.hasNext()) {
                 val k = keys.next()
                 val v = headersObj.optString(k, "").trim()
-                if (k.isNotBlank() && v.isNotEmpty()) headers[k] = v
+                if (k.isNotBlank() && v.isNotEmpty()) extraHeaders[k] = v
             }
         }
-        vodDirectPlayFlow.tryEmit(VodDirectPlayRequest(url = url, title = title, headers = headers))
+
+        if (rawUrl.isEmpty()) {
+            wrapResponse(response).apply {
+                code(400)
+                setContentType("application/json")
+                send(JSONObject().put("error", "请输入视频直链或 B站分享链接 / BV号").toString())
+            }
+            return
+        }
+
+        // B站分享链接 / b23.tv 短链 / BV号 / av号：自动异步解析高清流
+        if (BilibiliCastResolver.isBilibiliInput(rawUrl)) {
+            CoroutineScope(Dispatchers.IO).launch {
+                try {
+                    val resolved = BilibiliCastResolver.resolveDetailed(rawUrl)
+                    val mergedHeaders = buildDirectPlayHeaders(
+                        resolved.request.url,
+                        resolved.request.headers + extraHeaders,
+                    )
+                    val finalReq = resolved.request.copy(
+                        title = titleOverride.ifEmpty { resolved.request.title },
+                        headers = mergedHeaders,
+                    )
+                    vodDirectPlayFlow.tryEmit(finalReq)
+                    val resJson = JSONObject()
+                        .put("ok", true)
+                        .put("title", finalReq.title)
+                        .put("quality", resolved.qualityLabel)
+                        .put("url", finalReq.url)
+                        .put("hasAudioTrack", finalReq.audioUrl.isNotEmpty())
+                    wrapResponse(response).apply {
+                        setContentType("application/json")
+                        send(resJson.toString())
+                    }
+                } catch (ex: Exception) {
+                    log.e("B站高清投屏解析失败: ${ex.message}", ex)
+                    wrapResponse(response).apply {
+                        code(400)
+                        setContentType("application/json")
+                        send(JSONObject().put("error", ex.message ?: "B站视频解析失败").toString())
+                    }
+                }
+            }
+            return
+        }
+
+        if (!rawUrl.startsWith("http", ignoreCase = true)) {
+            wrapResponse(response).apply {
+                code(400)
+                setContentType("application/json")
+                send(JSONObject().put("error", "直链播放地址须以 http:// 或 https:// 开头，或输入 B站链接 / BV号").toString())
+            }
+            return
+        }
+
+        val title = titleOverride.ifEmpty { "手机推送视频" }
+        val headers = buildDirectPlayHeaders(rawUrl, extraHeaders)
+        vodDirectPlayFlow.tryEmit(VodDirectPlayRequest(url = rawUrl, title = title, headers = headers))
         wrapResponse(response).send("success")
     }
 

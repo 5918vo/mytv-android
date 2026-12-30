@@ -215,6 +215,11 @@ object DlnaReceiverServer : Loggable() {
                     return
                 }
                 val title = DlnaXmlTemplates.extractDidlTitle(metaData).ifBlank { "DLNA 投屏视频" }
+                val qnHint = Regex("[?&]qn=(\\d+)", RegexOption.IGNORE_CASE).find(uri)?.groupValues?.getOrNull(1)
+                    ?: Regex("300(\\d{2})\\.m4s", RegexOption.IGNORE_CASE).find(uri)?.groupValues?.getOrNull(1)
+                    ?: "unknown"
+                val bvidHint = Regex("BV[0-9A-Za-z]{10}").find("$uri $metaData")?.value ?: "none"
+                val headers = buildDirectPlayHeaders(uri)
                 currentUri = uri
                 currentMetaData = metaData
                 currentTitle = title
@@ -225,9 +230,9 @@ object DlnaReceiverServer : Loggable() {
                     uri = uri,
                     title = title,
                 )
-                log.i("DLNA 收到投屏: $title -> $uri")
+                log.i("DLNA 收到投屏: title=$title, qn=$qnHint, bvid=$bvidHint, headers=${headers.keys} -> $uri")
                 HttpServer.vodDirectPlayFlow.tryEmit(
-                    VodDirectPlayRequest(url = uri, title = title)
+                    VodDirectPlayRequest(url = uri, title = title, headers = headers)
                 )
                 sendSoapOk(response, DlnaXmlTemplates.SERVICE_AV_TRANSPORT, action)
             }
@@ -242,7 +247,11 @@ object DlnaReceiverServer : Loggable() {
                 val snap = DlnaBridge.playbackState
                 if (snap.state == "STOPPED" && currentUri.isNotBlank()) {
                     HttpServer.vodDirectPlayFlow.tryEmit(
-                        VodDirectPlayRequest(url = currentUri, title = currentTitle)
+                        VodDirectPlayRequest(
+                            url = currentUri,
+                            title = currentTitle,
+                            headers = buildDirectPlayHeaders(currentUri),
+                        )
                     )
                 } else {
                     DlnaBridge.controlFlow.tryEmit(DlnaControlEvent.Play)

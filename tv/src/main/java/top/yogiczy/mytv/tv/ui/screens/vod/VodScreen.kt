@@ -540,6 +540,7 @@ fun VodScreen(
                     initialEpisodeIdx = 0,
                     initialPositionMs = 0L,
                     directPlayHeaders = req.headers,
+                    directAudioUrl = req.audioUrl.trim(),
                     isDirectCast = true,
                 )
             }

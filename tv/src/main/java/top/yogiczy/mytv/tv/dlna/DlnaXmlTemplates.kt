@@ -43,10 +43,10 @@ object DlnaXmlTemplates {
     <device>
         <deviceType>$DEVICE_TYPE_MEDIA_RENDERER</deviceType>
         <friendlyName>$safeName</friendlyName>
-        <manufacturer>MyTV</manufacturer>
+        <manufacturer>Android TV</manufacturer>
         <manufacturerURL>https://github.com/5918vo/mytv-android</manufacturerURL>
-        <modelDescription>MyTV Android TV DLNA Media Renderer</modelDescription>
-        <modelName>MyTV DMR</modelName>
+        <modelDescription>Android TV DLNA Media Renderer</modelDescription>
+        <modelName>Smart TV DMR</modelName>
         <modelNumber>2.4.0</modelNumber>
         <UDN>uuid:$safeUdn</UDN>
         <dlna:X_DLNADOC xmlns:dlna="urn:schemas-dlna-org:device-1-0">DMR-1.50</dlna:X_DLNADOC>

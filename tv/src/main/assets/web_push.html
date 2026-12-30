@@ -1030,22 +1030,22 @@
                                         </svg>
                                     </span>
                                     <div>
-                                        <div class="card-title">直链投屏播放</div>
-                                        <div class="card-subtitle">粘贴任意 m3u8 / mp4 / flv 视频直链，电视立即全屏播放</div>
+                                        <div class="card-title">直链 / B站高清投屏</div>
+                                        <div class="card-subtitle">支持直链 .m3u8/.mp4 或 B站分享链接 / BV号（自动解析高清）</div>
                                     </div>
                                 </div>
                             </div>
 
                             <div class="field-group">
                                 <div class="field-block">
-                                    <label class="field-label">视频直链</label>
+                                    <label class="field-label">视频链接 / B站分享文本 / BV号</label>
                                     <textarea class="glass-textarea" rows="2" v-model="directPlayUrl"
-                                        placeholder="https://example.com/video.m3u8"></textarea>
+                                        placeholder="支持直链 .m3u8/.mp4 或 B站分享链接 / BV号（如 https://b23.tv/xxx 或 BV1xx411c7mD）"></textarea>
                                 </div>
                                 <div class="field-block">
-                                    <label class="field-label">标题（可选）</label>
+                                    <label class="field-label">自定义标题（可选，B站链接自动获取原片名）</label>
                                     <input class="glass-input" type="text" v-model="directPlayTitle"
-                                        placeholder="手机推送视频" @keyup.enter="pushDirectPlay" />
+                                        placeholder="留空自动识别标题" @keyup.enter="pushDirectPlay" />
                                 </div>
                                 <div class="actions-row">
                                     <button type="button" class="pill-btn pill-btn--success" @click="pushDirectPlay">
@@ -1868,24 +1868,37 @@
                     }
                 }
 
-                // Direct URL Cast-to-TV
+                // Direct URL / Bilibili High-Quality Cast-to-TV
                 const directPlayUrl = ref('')
                 const directPlayTitle = ref('')
                 async function pushDirectPlay() {
                     const url = directPlayUrl.value.trim()
-                    if (!url || !/^https?:\/\//i.test(url)) {
-                        vant.showFailToast('请输入以 http:// 或 https:// 开头的视频直链')
+                    const isBili = /b23\.tv\/|bilibili\.com\/video\/|BV[0-9A-Za-z]{10}|(?:^|[\s/?&#])av\d{2,}/i.test(url)
+                    if (!url || (!/^https?:\/\//i.test(url) && !isBili)) {
+                        vant.showFailToast('请输入 http(s) 视频直链或 B站分享链接 / BV号')
                         return
                     }
-                    const title = directPlayTitle.value.trim() || '手机推送视频'
+                    const title = directPlayTitle.value.trim()
                     try {
-                        vant.showLoadingToast({ message: '推送投屏中…', forbidClick: true, duration: 0 })
-                        await requestApi('/api/vod/play', {
+                        vant.showLoadingToast({
+                            message: isBili ? '正在解析 B站高清流…' : '推送投屏中…',
+                            forbidClick: true,
+                            duration: 0
+                        })
+                        const resp = await requestApi('/api/vod/play', {
                             method: 'POST',
                             body: JSON.stringify({ url, title }),
                             headers: { 'Content-Type': 'application/json' }
                         })
-                        vant.showSuccessToast('已推送至电视播放')
+                        const contentType = resp.headers.get('content-type') || ''
+                        if (contentType.includes('application/json')) {
+                            const data = await resp.json()
+                            const q = data && data.quality ? `(${data.quality}) ` : ''
+                            const t = data && data.title ? data.title : 'B站视频'
+                            vant.showSuccessToast(`已推送 ${q}${t}`)
+                        } else {
+                            vant.showSuccessToast('已推送至电视播放')
+                        }
                     } catch (e) {
                         vant.showFailToast(e.message || '投屏推送失败')
                         console.error(e)
