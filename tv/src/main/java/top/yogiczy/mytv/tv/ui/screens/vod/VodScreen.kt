@@ -514,14 +514,52 @@ fun VodScreen(
         HttpServer.vodDirectPlayFlow.collect { req ->
             val url = req.url.trim()
             if (url.startsWith("http", ignoreCase = true)) {
-                val title = req.title.ifBlank { "手机推送视频" }
-                val castLine = VodPlayLine(
-                    name = "手机推流",
-                    episodes = listOf(VodEpisode(name = "直连播放", url = url)),
-                )
+                val hasMultiBiliEpisodes = req.bilibiliEpisodes.size > 1 && req.bilibiliBvid.isNotBlank()
+                val initialEpIdx = if (hasMultiBiliEpisodes) {
+                    req.initialEpisodeIdx.coerceIn(0, req.bilibiliEpisodes.lastIndex)
+                } else {
+                    0
+                }
+                val initialEpName = if (hasMultiBiliEpisodes) {
+                    req.bilibiliEpisodes[initialEpIdx].name
+                } else {
+                    ""
+                }
+                val rawTitle = req.title.ifBlank { "手机推送视频" }
+                val cleanTitle = if (hasMultiBiliEpisodes) {
+                    rawTitle
+                        .replace(Regex("\\s*\\[[^\\]]+\\]\\s*$"), "")
+                        .let { t ->
+                            if (initialEpName.isNotBlank() && t.endsWith(" · $initialEpName")) {
+                                t.removeSuffix(" · $initialEpName")
+                            } else {
+                                t
+                            }
+                        }
+                        .ifBlank { rawTitle }
+                } else {
+                    rawTitle
+                }
+                val castLine = if (hasMultiBiliEpisodes) {
+                    VodPlayLine(
+                        name = "B站选集",
+                        episodes = req.bilibiliEpisodes.map { ep ->
+                            val epBvid = ep.bvid.ifBlank { req.bilibiliBvid }
+                            VodEpisode(
+                                name = ep.name,
+                                url = "bili://$epBvid/${ep.cid}",
+                            )
+                        },
+                    )
+                } else {
+                    VodPlayLine(
+                        name = "手机推流",
+                        episodes = listOf(VodEpisode(name = "直连播放", url = url)),
+                    )
+                }
                 val castDetail = VodDetail(
                     id = "cast_${System.currentTimeMillis()}",
-                    name = title,
+                    name = cleanTitle,
                     playLines = listOf(castLine),
                 )
                 val castSite = VodSite(key = "direct_cast", name = "手机推送", api = url, type = 1)
@@ -537,8 +575,9 @@ fun VodScreen(
                     site = castSite,
                     detail = castDetail,
                     line = castLine,
-                    initialEpisodeIdx = 0,
+                    initialEpisodeIdx = initialEpIdx,
                     initialPositionMs = 0L,
+                    directPlayUrl = url,
                     directPlayHeaders = req.headers,
                     directAudioUrl = req.audioUrl.trim(),
                     isDirectCast = true,

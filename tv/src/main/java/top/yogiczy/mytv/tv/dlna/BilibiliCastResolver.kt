@@ -1,6 +1,8 @@
 package top.yogiczy.mytv.tv.dlna
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -14,10 +16,12 @@ import okhttp3.Request
 import top.yogiczy.mytv.core.data.network.DohDns
 import top.yogiczy.mytv.core.data.utils.Loggable
 import top.yogiczy.mytv.tv.ui.utils.Configs
+import top.yogiczy.mytv.tv.utlis.VodCastEpisode
 import top.yogiczy.mytv.tv.utlis.VodDirectPlayRequest
 import java.io.IOException
 import java.net.URI
 import java.net.URLDecoder
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 const val BILIBILI_DESKTOP_UA =
@@ -122,6 +126,14 @@ object BilibiliCastResolver : Loggable() {
         .readTimeout(2, TimeUnit.SECONDS)
         .callTimeout(2_500L, TimeUnit.MILLISECONDS)
         .build()
+
+    private data class EpisodeCacheEntry(
+        val request: VodDirectPlayRequest,
+        val expiresAtMs: Long,
+    )
+
+    private val episodePlayCache = ConcurrentHashMap<String, EpisodeCacheEntry>()
+    private const val EPISODE_CACHE_TTL_MS = 90_000L
 
     private val json = Json {
         ignoreUnknownKeys = true
@@ -248,6 +260,58 @@ object BilibiliCastResolver : Loggable() {
 
     suspend fun resolve(input: String): VodDirectPlayRequest = resolveDetailed(input).request
 
+    /**
+     * 按 `(bvid, cid)` 懒解析单集（分P / 合集）真实 1080P+ / 4K DASH 流，内置 90s 短缓存供预取零等待切集。
+     */
+    suspend fun resolveEpisode(
+        bvid: String,
+        cid: Long,
+        episodeName: String = "",
+    ): VodDirectPlayRequest = withContext(Dispatchers.IO) {
+        val cleanBvid = bvid.trim()
+        if (cleanBvid.isEmpty() || cid <= 0L) {
+            throw IOException("无效的 B站分集参数 (bvid=$cleanBvid, cid=$cid)")
+        }
+        val cookie = Configs.bilibiliCookie
+        val cacheKey = "$cleanBvid|$cid|${cookie.isNotBlank()}"
+        val now = System.currentTimeMillis()
+        episodePlayCache[cacheKey]?.let { entry ->
+            if (now < entry.expiresAtMs) {
+                return@withContext entry.request
+            }
+            episodePlayCache.remove(cacheKey, entry)
+        }
+
+        val idParam = if (cleanBvid.startsWith("BV", ignoreCase = true)) {
+            "bvid=$cleanBvid"
+        } else {
+            "aid=${cleanBvid.removePrefix("av").removePrefix("AV")}"
+        }
+        val title = episodeName.trim().ifEmpty { cleanBvid }
+        val resolved = resolveStreamsForCid(
+            idParam = idParam,
+            cid = cid,
+            fullTitle = title,
+            cookie = cookie,
+        ).request.copy(bilibiliBvid = cleanBvid)
+
+        if (episodePlayCache.size >= 16) {
+            val iter = episodePlayCache.entries.iterator()
+            while (iter.hasNext()) {
+                if (now >= iter.next().value.expiresAtMs) iter.remove()
+            }
+            while (episodePlayCache.size >= 16) {
+                val oldestKey = episodePlayCache.entries.minByOrNull { it.value.expiresAtMs }?.key ?: break
+                episodePlayCache.remove(oldestKey)
+            }
+        }
+        episodePlayCache[cacheKey] = EpisodeCacheEntry(
+            request = resolved,
+            expiresAtMs = now + EPISODE_CACHE_TTL_MS,
+        )
+        resolved
+    }
+
     fun isBilibiliDlnaUri(uri: String): Boolean {
         val lower = uri.lowercase()
         return lower.contains("/upgcxcode/") ||
@@ -271,15 +335,15 @@ object BilibiliCastResolver : Loggable() {
                     ?: queryCidRegex.find(dlnaUri)?.groupValues?.getOrNull(1)?.toLongOrNull()
                 val directBvid = bvidRegex.find(dlnaUri)?.value
 
-                // 若 URL 自身已同时包含 bvid 与 cid，直接升级无需查历史
+                // 若 URL 自身已同时包含 bvid 与 cid，直接升级并并行拉取分P列表
                 if (directBvid != null && cid != null && cid > 0L) {
-                    val upgraded = resolveStreamsForCid(
+                    return@runCatching resolveWithEpisodes(
                         idParam = "bvid=$directBvid",
+                        bvidHint = directBvid,
                         cid = cid,
-                        fullTitle = title.ifBlank { directBvid },
+                        fallbackTitle = title.ifBlank { directBvid },
                         cookie = cookie,
                     )
-                    return@runCatching upgraded.request
                 }
 
                 // 调用最近播放历史接口（3s 快速超时）匹配精确 cid（兜底按片名匹配）
@@ -341,12 +405,13 @@ object BilibiliCastResolver : Loggable() {
                 }
 
                 if (hBvid.isNotEmpty()) {
-                    return@runCatching resolveStreamsForCid(
+                    return@runCatching resolveWithEpisodes(
                         idParam = "bvid=$hBvid",
+                        bvidHint = hBvid,
                         cid = resolvedCid,
-                        fullTitle = fullTitle,
+                        fallbackTitle = fullTitle,
                         cookie = cookie,
-                    ).request
+                    )
                 }
                 if (business.equals("pgc", ignoreCase = true) && hEpid > 0L) {
                     val pgcDash = queryPgcDash(
@@ -368,18 +433,67 @@ object BilibiliCastResolver : Loggable() {
                     }
                 }
                 if (hOid > 0L) {
-                    return@runCatching resolveStreamsForCid(
+                    return@runCatching resolveWithEpisodes(
                         idParam = "aid=$hOid",
+                        bvidHint = "av$hOid",
                         cid = resolvedCid,
-                        fullTitle = fullTitle,
+                        fallbackTitle = fullTitle,
                         cookie = cookie,
-                    ).request
+                    )
                 }
                 null
             }.onFailure { ex ->
                 log.w("DLNA B站画质自动升级跳过: ${ex.message}")
             }.getOrNull()
         }
+
+    private suspend fun resolveWithEpisodes(
+        idParam: String,
+        bvidHint: String,
+        cid: Long,
+        fallbackTitle: String,
+        cookie: String,
+    ): VodDirectPlayRequest = coroutineScope {
+        val streamDeferred = async(Dispatchers.IO) {
+            resolveStreamsForCid(
+                idParam = idParam,
+                cid = cid,
+                fullTitle = fallbackTitle,
+                cookie = cookie,
+            )
+        }
+        val viewDeferred = async(Dispatchers.IO) {
+            runCatching {
+                val viewRoot = fetchBilibiliJson(
+                    url = "https://api.bilibili.com/x/web-interface/view?$idParam",
+                    cookie = cookie,
+                    httpClient = fastHistoryClient,
+                )
+                if ((viewRoot.intOrNull("code") ?: -1) == 0) {
+                    viewRoot["data"] as? JsonObject
+                } else null
+            }.getOrNull()
+        }
+
+        val resolved = streamDeferred.await()
+        val viewData = viewDeferred.await()
+        val resolvedBvid = viewData?.str("bvid")?.ifEmpty { bvidHint } ?: bvidHint
+        val (episodes, initialIdx) = if (viewData != null) {
+            extractEpisodesFromView(viewData, resolvedBvid, cid)
+        } else {
+            emptyList<VodCastEpisode>() to 0
+        }
+
+        val finalReq = resolved.request.copy(
+            bilibiliBvid = resolvedBvid,
+            bilibiliEpisodes = episodes,
+            initialEpisodeIdx = initialIdx,
+        )
+        if (episodes.size > 1) {
+            log.i("DLNA B站已加载选集: bvid=$resolvedBvid, count=${episodes.size}, initialIdx=$initialIdx")
+        }
+        finalReq
+    }
 
     suspend fun resolveDetailed(input: String): BilibiliResolveResult = withContext(Dispatchers.IO) {
         val rawText = input.trim()
@@ -438,13 +552,76 @@ object BilibiliCastResolver : Loggable() {
             baseTitle
         }
 
+        val (episodes, initialIdx) = extractEpisodesFromView(viewData, resolvedBvid, cid)
         val idParam = if (resolvedBvid.isNotEmpty()) "bvid=$resolvedBvid" else "aid=$aid"
-        resolveStreamsForCid(
+        val result = resolveStreamsForCid(
             idParam = idParam,
             cid = cid,
             fullTitle = fullTitle,
             cookie = cookie,
         )
+        result.copy(
+            request = result.request.copy(
+                bilibiliBvid = resolvedBvid,
+                bilibiliEpisodes = episodes,
+                initialEpisodeIdx = initialIdx,
+            ),
+        )
+    }
+
+    /**
+     * 从 `/x/web-interface/view` 的 `data` 提取完整分集列表：
+     * 1) 优先多P `pages`（同 `bvid` 不同 `cid`）
+     * 2) 其次合集 `ugc_season.sections[].episodes`（各集自带独立 `bvid` + `cid`）
+     */
+    private fun extractEpisodesFromView(
+        viewData: JsonObject,
+        bvid: String,
+        targetCid: Long,
+    ): Pair<List<VodCastEpisode>, Int> {
+        val pages = (viewData["pages"] as? JsonArray)?.mapNotNull { it as? JsonObject }.orEmpty()
+        if (pages.size > 1) {
+            val eps = pages.mapIndexedNotNull { idx, pObj ->
+                val pCid = pObj.longOrNull("cid") ?: return@mapIndexedNotNull null
+                val pNum = pObj.intOrNull("page") ?: (idx + 1)
+                val part = pObj.str("part")
+                val name = if (part.isNotBlank()) part else "P$pNum"
+                VodCastEpisode(name = name, cid = pCid, bvid = bvid)
+            }
+            if (eps.size > 1) {
+                val initIdx = eps.indexOfFirst { it.cid == targetCid }.coerceAtLeast(0)
+                return eps to initIdx
+            }
+        }
+
+        // 兜底：若非多P稿件，检查是否属于合集 ugc_season
+        val season = viewData["ugc_season"] as? JsonObject
+        val sections = (season?.get("sections") as? JsonArray)?.mapNotNull { it as? JsonObject }.orEmpty()
+        for (sec in sections) {
+            val rawEps = (sec["episodes"] as? JsonArray)?.mapNotNull { it as? JsonObject }.orEmpty()
+            if (rawEps.size <= 1) continue
+            val containsTarget = rawEps.any { ep ->
+                (ep.longOrNull("cid") ?: 0L) == targetCid ||
+                    (bvid.isNotEmpty() && ep.str("bvid").equals(bvid, ignoreCase = true))
+            }
+            if (!containsTarget) continue
+            val eps = rawEps.mapIndexedNotNull { idx, ep ->
+                val epCid = ep.longOrNull("cid") ?: return@mapIndexedNotNull null
+                val epBvid = ep.str("bvid").ifEmpty { bvid }
+                val epTitle = ep.str("title").ifEmpty {
+                    (ep["arc"] as? JsonObject)?.str("title").orEmpty()
+                }.ifEmpty { "第${idx + 1}集" }
+                VodCastEpisode(name = epTitle, cid = epCid, bvid = epBvid)
+            }
+            if (eps.size > 1) {
+                val initIdx = eps.indexOfFirst {
+                    it.cid == targetCid || (bvid.isNotEmpty() && it.bvid.equals(bvid, ignoreCase = true))
+                }.coerceAtLeast(0)
+                return eps to initIdx
+            }
+        }
+
+        return emptyList<VodCastEpisode>() to 0
     }
 
     private fun resolveStreamsForCid(

@@ -44,11 +44,20 @@ import java.net.Inet4Address
 import java.net.NetworkInterface
 import java.net.SocketException
 
+data class VodCastEpisode(
+    val name: String,
+    val cid: Long,
+    val bvid: String = "",
+)
+
 data class VodDirectPlayRequest(
     val url: String,
     val title: String = "手机推送视频",
     val headers: Map<String, String> = emptyMap(),
     val audioUrl: String = "",
+    val bilibiliBvid: String = "",
+    val bilibiliEpisodes: List<VodCastEpisode> = emptyList(),
+    val initialEpisodeIdx: Int = 0,
 )
 
 object HttpServer : Loggable() {
@@ -376,6 +385,8 @@ object HttpServer : Loggable() {
                         .put("quality", resolved.qualityLabel)
                         .put("url", finalReq.url)
                         .put("hasAudioTrack", finalReq.audioUrl.isNotEmpty())
+                        .put("episodeCount", finalReq.bilibiliEpisodes.size)
+                        .put("initialEpisodeIdx", finalReq.initialEpisodeIdx)
                     wrapResponse(response).apply {
                         setContentType("application/json")
                         send(resJson.toString())

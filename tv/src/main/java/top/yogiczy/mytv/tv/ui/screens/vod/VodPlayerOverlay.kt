@@ -110,6 +110,7 @@ import top.yogiczy.mytv.core.data.entities.vod.VodHistoryItem
 import top.yogiczy.mytv.core.data.entities.vod.VodPlayLine
 import top.yogiczy.mytv.core.data.entities.vod.VodSubtitle
 import top.yogiczy.mytv.core.data.repositories.vod.VodRepository
+import top.yogiczy.mytv.tv.dlna.BilibiliCastResolver
 import top.yogiczy.mytv.tv.dlna.DlnaBridge
 import top.yogiczy.mytv.tv.dlna.DlnaControlEvent
 import top.yogiczy.mytv.tv.dlna.DlnaPlaybackState
@@ -207,7 +208,9 @@ internal fun VodPlayerOverlay(
     var extraUrlHeadersMap by remember { mutableStateOf<Map<String, Map<String, String>>>(emptyMap()) }
     var activeQualityIdx by remember { mutableIntStateOf(0) }
     var triedQualityIndices by remember { mutableStateOf<Set<Int>>(emptySet()) }
-    var drawerEpChunkIdx by remember(currentLineIdx) { mutableIntStateOf(0) }
+    var drawerEpChunkIdx by remember(currentLineIdx) {
+        mutableIntStateOf((playback.initialEpisodeIdx / 24).coerceAtLeast(0))
+    }
 
     val playerFocusRequester = remember { FocusRequester() }
     val currentLine: VodPlayLine = lines.getOrNull(currentLineIdx) ?: playback.line
@@ -355,6 +358,15 @@ internal fun VodPlayerOverlay(
         val path = url.substringBefore('?').substringBefore('#')
         val lastSeg = path.substringAfterLast('/', "")
         return !lastSeg.contains('.')
+    }
+
+    fun parseBiliEpisodeUrl(url: String): Pair<String, Long>? {
+        if (!url.startsWith("bili://", ignoreCase = true)) return null
+        val rest = url.substringAfter("://")
+        val bvid = rest.substringBefore('/').trim()
+        val cid = rest.substringAfter('/', "").substringBefore('?').toLongOrNull() ?: return null
+        if (bvid.isBlank() || cid <= 0L) return null
+        return bvid to cid
     }
 
     fun saveProgress(idx: Int = currentIdx) {
@@ -685,8 +697,44 @@ internal fun VodPlayerOverlay(
         activeExternalSubs = emptyList()
         activeAudioUrl = ""
 
-        // 手机直推直链播放：跳过爬虫解析，直接起播（支持 B 站 DASH 独立音轨混流）
+        // 手机直推 / B站分P合集投屏播放：支持初始预解析直播 + 切集/自动连播懒解析真 1080P+ DASH
         if (playback.isDirectCast) {
+            val biliEp = parseBiliEpisodeUrl(ep.url)
+            if (biliEp != null) {
+                if (safeEpisodeIdx == playback.initialEpisodeIdx &&
+                    retryNonce == 0 &&
+                    playback.directPlayUrl.startsWith("http", ignoreCase = true)
+                ) {
+                    isResolving = false
+                    startExoPlayer(
+                        url = playback.directPlayUrl,
+                        headers = playback.directPlayHeaders,
+                        subs = emptyList(),
+                        forceHls = false,
+                        audioUrl = playback.directAudioUrl,
+                    )
+                    return@LaunchedEffect
+                }
+                isResolving = true
+                resolvingText = "正在解析 B站高清流（${ep.name}）…"
+                val resolvedBili = runCatching {
+                    BilibiliCastResolver.resolveEpisode(biliEp.first, biliEp.second, ep.name)
+                }
+                resolvedBili.onSuccess { req ->
+                    isResolving = false
+                    startExoPlayer(
+                        url = req.url,
+                        headers = req.headers,
+                        subs = emptyList(),
+                        forceHls = false,
+                        audioUrl = req.audioUrl,
+                    )
+                }.onFailure { ex ->
+                    isResolving = false
+                    playerError = "解析 B站分集失败：${ex.message}"
+                }
+                return@LaunchedEffect
+            }
             isResolving = false
             startExoPlayer(
                 url = ep.url,
@@ -809,22 +857,32 @@ internal fun VodPlayerOverlay(
             val line = activeLine()
             val remainingMs = if (durationMs > 0L) (durationMs - currentPosMs).coerceAtLeast(0L) else 0L
 
-            // 距离本集结束 <= 45 秒时静默预热下一集播放地址
-            if (!playback.isDirectCast && hasPlaybackStarted && durationMs > 0L &&
+            // 距离本集结束 <= 45 秒时静默预热下一集播放地址（同时支持 B站分P/合集投屏与普通点播）
+            if (hasPlaybackStarted && durationMs > 0L &&
                 currentIdx < line.episodes.lastIndex &&
                 prefetchedNextForIdx != currentIdx &&
                 remainingMs in 1..45_000L
             ) {
-                prefetchedNextForIdx = currentIdx
-                val nextEpUrl = line.episodes[currentIdx + 1].url
-                coroutineScope.launch {
-                    VodRepository.prefetchPlayUrl(
-                        site = playback.site,
-                        flag = line.name,
-                        episodeUrl = nextEpUrl,
-                        allFlags = allLineNames,
-                        config = vodConfig,
-                    )
+                val nextEp = line.episodes[currentIdx + 1]
+                val nextBili = parseBiliEpisodeUrl(nextEp.url)
+                if (nextBili != null) {
+                    prefetchedNextForIdx = currentIdx
+                    coroutineScope.launch {
+                        runCatching {
+                            BilibiliCastResolver.resolveEpisode(nextBili.first, nextBili.second, nextEp.name)
+                        }
+                    }
+                } else if (!playback.isDirectCast) {
+                    prefetchedNextForIdx = currentIdx
+                    coroutineScope.launch {
+                        VodRepository.prefetchPlayUrl(
+                            site = playback.site,
+                            flag = line.name,
+                            episodeUrl = nextEp.url,
+                            allFlags = allLineNames,
+                            config = vodConfig,
+                        )
+                    }
                 }
             }
 
@@ -1550,7 +1608,7 @@ internal fun VodPlayerOverlay(
                         }
                     }
 
-                    if (!playback.isDirectCast && currentLine.episodes.isNotEmpty()) {
+                    if ((!playback.isDirectCast && currentLine.episodes.isNotEmpty()) || currentLine.episodes.size > 1) {
                         val totalEps = currentLine.episodes.size
                         val epChunkSize = 24
                         val useChunks = totalEps > 30

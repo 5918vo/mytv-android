@@ -65,6 +65,7 @@ internal data class ActiveVodPlayback(
     val line: VodPlayLine,
     val initialEpisodeIdx: Int,
     val initialPositionMs: Long = 0L,
+    val directPlayUrl: String = "",
     val directPlayHeaders: Map<String, String> = emptyMap(),
     val directAudioUrl: String = "",
     val isDirectCast: Boolean = false,
